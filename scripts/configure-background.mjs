@@ -1,0 +1,24 @@
+// Run only after the application is exited. Changes local display preferences only.
+import initSqlJs from "sql.js";
+import { copyFile, mkdir, readFile, writeFile, rename } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { resolve, join } from "node:path";
+import { execFileSync } from "node:child_process";
+const executable=resolve("release/win-unpacked/Interview Copilot.exe");
+const running=execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-Command","@(Get-CimInstance Win32_Process -Filter \"Name='Interview Copilot.exe'\" | Where-Object { $_.CommandLine -notmatch '--type=' }).Count"],{encoding:"utf8",windowsHide:true}).trim();
+if(Number(running)!==0) throw new Error("请先退出 Interview Copilot，防止同时写入本地数据库。");
+if(!process.env.APPDATA) throw new Error("APPDATA is unavailable");
+const root=join(process.env.APPDATA,"Interview Copilot"), file=join(root,"copilot.sqlite");
+if(!existsSync(file)) throw new Error("请先初始化本应用本地数据库");
+const stamp=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).format(new Date()).replace(/[-:]/g,"").replace(" ","-");
+const backup=join(root,"backups",stamp);
+await mkdir(backup,{recursive:true});await copyFile(file,join(backup,"copilot.sqlite"));
+if(existsSync(join(root,"api-key.enc")))await copyFile(join(root,"api-key.enc"),join(backup,"api-key.enc"));
+const SQL=await initSqlJs({locateFile:()=>resolve("node_modules/sql.js/dist/sql-wasm.wasm")});
+const db=new SQL.Database(await readFile(file));
+const row=db.exec("SELECT value FROM settings WHERE key='preferences'")[0]?.values[0]?.[0];
+const preferences=row?JSON.parse(String(row)):{};
+Object.assign(preferences,{startInBackground:true,showTaskbarIcon:false,showTrayIcon:false,closeToTray:true});
+db.run("INSERT OR REPLACE INTO settings VALUES ('preferences',?)",[JSON.stringify(preferences)]);
+await writeFile(file+".background.tmp",db.export());db.close();await rename(file+".background.tmp",file);
+console.log(JSON.stringify({startInBackground:true,showTaskbarIcon:false,showTrayIcon:false,closeToTray:true,backup,executable}));

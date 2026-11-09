@@ -1,0 +1,25 @@
+// Apply the explicitly tested provider/model after exiting the formal application.
+import initSqlJs from 'sql.js';
+import {readFile,writeFile,mkdir,copyFile,rename} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
+import {join,resolve} from 'node:path';
+import {execFileSync} from 'node:child_process';
+const running=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`@(Get-CimInstance Win32_Process -Filter "Name='Interview Copilot.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' }).Count`],{encoding:'utf8',windowsHide:true}).trim();
+if(Number(running))throw new Error('Exit the application before changing its profile');
+const evidence=JSON.parse(await readFile(resolve('output/live-api-2026-11-02-deepseek-v4.1-flash-1017/results.json'),'utf8'));
+if(evidence.version!=='0.2.3'||!evidence.results.some(r=>r.name==='real text inference and rendered answer'&&r.status==='passed'))throw new Error('Current packaged live text acceptance is required');
+const root=join(process.env.APPDATA,'Interview Copilot'),file=join(root,'copilot.sqlite');
+const backup=join(root,'backups',`20261102-fast-${Date.now()}`);await mkdir(backup,{recursive:true});
+for(const name of ['copilot.sqlite','api-key.enc','Local State'])if(existsSync(join(root,name)))await copyFile(join(root,name),join(backup,name));
+const SQL=await initSqlJs({locateFile:()=>resolve('node_modules/sql.js/dist/sql-wasm.wasm')});
+const db=new SQL.Database(await readFile(file));
+const preferences=JSON.parse(db.exec("SELECT value FROM settings WHERE key='preferences'")[0].values[0][0]);
+if(new URL(preferences.apiBaseUrl).origin!==evidence.providerOrigin)throw new Error('Provider changed since live acceptance');
+Object.assign(preferences,{model:evidence.model,cloudEnabled:true,visionEnabled:evidence.results.some(r=>r.name==='real vision capability probe and one-shot attachment'&&r.status==='passed'),answerStyle:'仅答案',overlay:true});
+if(!preferences.pythonPath||!existsSync(preferences.pythonPath))preferences.pythonPath=resolve('.venv/Scripts/python.exe');
+if(!preferences.modelPath||!existsSync(join(preferences.modelPath,'model.bin')))preferences.modelPath=resolve('models/whisper-base');
+db.run("UPDATE settings SET value=? WHERE key='preferences'",[JSON.stringify(preferences)]);
+await writeFile(file+'.fast.tmp',db.export());db.close();await rename(file+'.fast.tmp',file);
+const report={model:preferences.model,cloudEnabled:preferences.cloudEnabled,visionEnabled:preferences.visionEnabled,answerStyle:preferences.answerStyle,overlay:preferences.overlay,autoDetect:preferences.autoDetect,pythonReady:existsSync(preferences.pythonPath),speechModelReady:existsSync(join(preferences.modelPath,'model.bin')),backup,recordingStarted:false};
+await writeFile(resolve('output/qa-v023/deployed-preferences.json'),JSON.stringify(report,null,2));
+console.log(JSON.stringify(report));

@@ -1,0 +1,47 @@
+.connection-field {
+  display: grid;
+  gap: 9px;
+  margin: 18px 0;
+  font-size: 12px;
+  color: #c6cad5;
+}
+.connection-field > label {
+  display: block;
+  margin: 0;
+}
+.connection-field small {
+  font-size: 11px;
+  line-height: 1.7;
+}
+.connection-field h3,
+.connection-field p,
+.connection-api-heading h3,
+.connection-api-heading p {
+  margin: 0;
+}
+.connection-api-heading {
+  display: grid;
+  gap: 5px;
+}
+.connection-codex,
+.connection-search {
+  padding: 13px 15px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.connection-preferences {
+  margin: 22px 0 0;
+}
+.connection-message {
+  border: 1px solid #435d50;
+  background: #23322b;
+  color: #b8d4c5;
+  border-radius: 7px;
+  padding: 11px;
+  font-size: 11px;
+  line-height: 1.8;
+}
+.settings-panel select {
+  max-width: 100%;
+}

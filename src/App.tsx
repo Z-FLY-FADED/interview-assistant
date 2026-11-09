@@ -1,0 +1,2279 @@
+import { CaptureAttachment } from "./CaptureAttachment";
+import { PracticeSession } from "./PracticeSession";
+import { collectPracticeQuestions, parsePracticeScan, practiceReport, StablePracticeScan, type PracticeQuestion } from "../shared/practice";
+import type { SpeechResult } from "../shared/types";
+import { CitedAnswer } from "./CitedAnswer";
+import { ProfileEditor } from "./ProfileEditor";
+import { refreshProfile } from "../shared/profile";
+import { ConnectionPanel } from "./ConnectionPanel";
+import { UsageView } from "./UsageView";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArrowRight,
+  AudioLines,
+  BookOpen,
+  Check,
+  ChevronRight,
+  CircleHelp,
+  Clipboard,
+  FileText,
+  History,
+  KeyRound,
+  Layers,
+  Maximize2,
+  Mic,
+  Minus,
+  Monitor,
+  Pause,
+  Pin,
+  Play,
+  Plus,
+  ScanLine,
+  Settings2,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import type {
+  Analysis,
+  AnswerStyle,
+  Capture,
+  Citation,
+  Crop,
+  Material,
+  Page,
+  Settings,
+  Snapshot,
+  Source,
+} from "../shared/types";
+import { isQuestion, questionKey, requiresFigure } from "../shared/engine";
+import { canAsk, canAttachImage, usesSearchFast } from "../shared/connection";
+import { missingOptionLabels, optionLabels } from "../shared/ocr";
+import { AudioCapture } from "./audio";
+const api = <T,>(method: string, data?: unknown) =>
+  window.copilot.call<T>(method, data);
+const styles: AnswerStyle[] = [
+  "仅答案",
+  "短答",
+  "标准",
+  "详细",
+  "技术解释",
+  "口语回答",
+  "答案加解析",
+];
+const pages = [
+  { id: "workspace", label: "辅助工作台", icon: Layers, description: "收录问题、生成回答，查看本次任务状态。" },
+  { id: "library", label: "个人资料库", icon: BookOpen, description: "导入简历、项目经历和岗位要求，供回答时检索。" },
+  { id: "history", label: "历史记录", icon: History, description: "查看已完成的问答，最多保留 200 条。" },
+  { id: "settings", label: "设置", icon: Settings2, description: "管理模型、语音、窗口和本地数据。" },
+] as const;
+const settingsSections = [
+  { id: "connection", label: "模型与问答", icon: KeyRound },
+  { id: "speech", label: "语音转录", icon: Mic },
+  { id: "window", label: "悬浮与窗口", icon: Layers },
+  { id: "data", label: "数据与历史", icon: ShieldCheck },
+] as const;
+type SettingsSection = (typeof settingsSections)[number]["id"];
+type ActiveAudio = { kind: "microphone" | "system"; sourceId: string };
+export function App() {
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [page, setPage] = useState<Page>("workspace");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("connection");
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [page, settingsSection]);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [question, setQuestion] = useState("");
+  const [analysis, setAnalysis] = useState<Analysis>();
+  const [answer, setAnswer] = useState("");
+  const [citations, setCitations] = useState<Citation[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [requestState, setRequestState] = useState("待命");
+  const [paused, setPaused] = useState(false);
+  const [transcripts, setTranscripts] = useState<
+    { text: string; source: string; time: string }[]
+  >([]);
+  const [audioState, setAudioState] = useState("未采集");
+  const [partialSpeech, setPartialSpeech] = useState<SpeechResult>();
+  const confirmedUtterances = useRef(new Set<string>());
+  const [audioActive, setAudioActive] = useState<ActiveAudio>();
+  const [level, setLevel] = useState(0);
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [device, setDevice] = useState("");
+  const [sources, setSources] = useState<Source[]>([]);
+  const [sourceModal, setSourceModal] = useState<"ocr" | "audio" | null>(null);
+  const [sourceSelecting, setSourceSelecting] = useState(false);
+  const [source, setSource] = useState<Source>();
+  const [frame, setFrame] = useState<Capture>();
+  const [crop, setCrop] = useState<Crop>();
+  const [screenshot, setScreenshot] = useState<Capture>();
+  const [imageAttachment, setImageAttachment] = useState<Capture>();
+  const [screenActive, setScreenActive] = useState(false);
+  const [screenBusy, setScreenBusy] = useState(false);
+  const [screenState, setScreenState] = useState("未采集");
+  const [practiceQuestions, setPracticeQuestions] = useState<PracticeQuestion[]>([]);
+  const practiceRef = useRef<PracticeQuestion[]>([]);
+  const stableScan = useRef(new StablePracticeScan());
+  const lastVisualFrame = useRef("");
+  const [autoVision, setAutoVision] = useState(false);
+  const autoVisionRef = useRef(false);
+  autoVisionRef.current = autoVision;
+  const [editor, setEditor] = useState<Partial<Material>>();
+  const [shortcut, setShortcut] = useState("");
+  const [confirmClear, setConfirmClear] = useState(false);
+  const audio = useRef(new AudioCapture());
+  const audioEpoch = useRef(0);
+  const ocrEpoch = useRef(0);
+  const requestId = useRef("");
+  const completedRequestId = useRef("");
+  const activeQuestion = useRef("");
+  const lastDetected = useRef("");
+  const autoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const resumedAudio = useRef<ActiveAudio | undefined>(undefined);
+  const restoreAutoDetect = useRef<boolean | undefined>(undefined);
+  const stateRef = useRef({
+    snapshot,
+    paused,
+    busy,
+    question,
+    source,
+    crop,
+    imageAttachment,
+  });
+  stateRef.current = {
+    snapshot,
+    paused,
+    busy,
+    question,
+    source,
+    crop,
+    imageAttachment,
+  };
+  const refresh = useCallback(async () => {
+    const next = await api<Snapshot>("snapshot");
+    setSnapshot(next);
+    return next;
+  }, []);
+  const run = useCallback(async <T,>(task: () => Promise<T>) => {
+    setError("");
+    try {
+      return await task();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return undefined;
+    }
+  }, []);
+  useEffect(() => {
+    void run(refresh);
+    return () => {
+      void audio.current.stop();
+      clearTimeout(autoTimer.current);
+    };
+  }, [run, refresh]);
+  useEffect(() => {
+    document.documentElement.dataset.overlay = snapshot?.settings.overlay
+      ? "true"
+      : "false";
+  }, [snapshot?.settings.overlay]);
+  const imageAvailable = snapshot ? canAttachImage(snapshot.settings) : false;
+  useEffect(() => {
+    setImageAttachment(undefined);
+    setAutoVision(false);
+    autoVisionRef.current = false;
+    clearTimeout(autoTimer.current);
+  }, [imageAvailable, snapshot?.settings.answerBackend]);
+  function updatePractice(next: PracticeQuestion[]) {
+    practiceRef.current = next;
+    setPracticeQuestions(next);
+  }
+  function recordQuestion(text: string) {
+    if (stateRef.current.snapshot?.settings.mode !== "practice") return;
+    if (practiceRef.current.some(q => questionKey(q.text) === questionKey(text))) return;
+    updatePractice(collectPracticeQuestions(practiceRef.current, parsePracticeScan(text).questions));
+  }
+  function markPractice(text: string, patch: Partial<PracticeQuestion>) {
+    updatePractice(practiceRef.current.map(q => questionKey(q.text) === questionKey(text) ? {...q, ...patch} : q));
+  }
+  function changeQuestion(text: string, force = false, preserveAttachment = false) {
+    if (force || questionKey(text) !== questionKey(stateRef.current.question)) {
+      clearTimeout(autoTimer.current);
+      lastDetected.current = "";
+      requestId.current = "";
+      activeQuestion.current = "";
+      if (stateRef.current.busy) {
+        markPractice(stateRef.current.question, {status:"review"});
+        void api("cancel").catch(() => {});
+      }
+      stateRef.current.busy = false;
+      setBusy(false);
+      setAnswer("");
+      setCitations([]);
+      setAnalysis(undefined);
+      if (!preserveAttachment) {
+        setImageAttachment(undefined);
+        stateRef.current.imageAttachment = undefined;
+        setScreenshot(undefined);
+      }
+      setRequestState("等待本题回答");
+    }
+    stateRef.current.question = text;
+    setQuestion(text);
+  }
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(""), 3500);
+    return () => clearTimeout(t);
+  }, [notice]);
+  useEffect(
+    () =>
+      window.copilot.onStream((event) => {
+        if (event.id !== requestId.current || event.id === completedRequestId.current) return;
+        if (event.type === "delta")
+          setAnswer((prev) => prev + (event.text || ""));
+        setRequestState(
+          event.type === "queued"
+            ? "队列等待"
+            : event.type === "started"
+              ? "正在思考"
+              : event.type === "searching" ? "联网搜索中" : "流式回答中",
+        );
+      }),
+    [],
+  );
+  async function patch(patch: Partial<Settings>) {
+    const next = await api<Settings>("settings", patch);
+    setSnapshot((prev) => (prev ? { ...prev, settings: next } : prev));
+    if (["captureProtection", "showTrayIcon", "showTaskbarIcon", "startInBackground"].some(key => key in patch)) await refresh();
+  }
+  const ask = useCallback(
+    async (text?: string, force = false, automaticImage?: Capture) => {
+      const current = stateRef.current;
+      if (current.paused || current.busy) return;
+      const value = (text ?? current.question).trim();
+      if (!value) return;
+      setBusy(true);
+      stateRef.current.busy = true;
+      setError("");
+      setAnswer("");
+      setCitations([]);
+      setRequestState("检查请求");
+      if ((text === undefined || force) && !current.snapshot?.settings.overlay)
+        requestAnimationFrame(() =>
+          document.querySelector(".answer-panel")?.scrollIntoView({ block: "nearest" }),
+        );
+      const id = crypto.randomUUID();
+      completedRequestId.current = "";
+      requestId.current = id;
+      activeQuestion.current = value;
+      recordQuestion(value);
+      markPractice(value, {status:"answering"});
+      const startedAt = performance.now();
+      const image =
+        automaticImage?.image || (text === undefined ? current.imageAttachment?.image : undefined);
+      if (image) { setImageAttachment(undefined); stateRef.current.imageAttachment = undefined; }
+      try {
+        const result = await api<{
+          answer: string;
+          analysis: Analysis;
+          cached: boolean;
+          citations?: Citation[];
+        }>("ask", {
+          question: value,
+          id,
+          force,
+          image,
+          imageConsent: Boolean(image),
+        });
+        if (requestId.current !== id) return;
+        completedRequestId.current = id;
+        setAnalysis(result.analysis);
+        setAnswer(result.answer);
+        setCitations(result.citations ?? []);
+        markPractice(value, {answer:result.answer, status:"answered", elapsedMs:performance.now()-startedAt});
+        setRequestState(result.cached ? "本地缓存" : "已完成");
+        await refresh();
+      } catch (e) {
+        if (requestId.current === id) {
+          completedRequestId.current = id;
+          setError(e instanceof Error ? e.message : String(e));
+          if (current.snapshot && usesSearchFast(current.snapshot.settings)) setAnswer("");
+          setRequestState("请求已停止");
+          markPractice(value, {status:"review"});
+          await refresh();
+        }
+      } finally {
+        if (requestId.current === id) {
+          stateRef.current.busy = false;
+          setBusy(false);
+        }
+      }
+    },
+    [refresh],
+  );
+  function autoQuestion(text: string, image?: Capture, confirmed = false) {
+    if (/单选|多选/.test(text) && optionLabels(text).length < 2) {
+      setError("选择题的选项尚不完整，自动回答已等待。请包含全部选项。");
+      return;
+    }
+    if (stateRef.current.snapshot?.settings.mode === "practice" && requiresFigure(text) && !image) {
+      setError("本题依赖图示，自动回答已等待。请确认附图，或明确开启本轮自动附图。");
+      return;
+    }
+    const missing = missingOptionLabels(text);
+    if (missing.length) {
+      setError(`识别出的选项缺少 ${missing.join("、")}，已暂停本题自动回答。请核对题目选区并补齐。`);
+      return;
+    }
+    const s = stateRef.current;
+    if (
+      !s.snapshot?.settings.autoDetect ||
+      !canAsk(s.snapshot.settings) ||
+      s.paused ||
+      s.busy
+    )
+      return;
+    const key = questionKey(text);
+    if (key === lastDetected.current) return;
+    clearTimeout(autoTimer.current);
+    const submit = () => {
+      const current = stateRef.current;
+      if (current.paused || current.busy || !current.snapshot?.settings.autoDetect || !canAsk(current.snapshot.settings) || questionKey(current.question) !== key) return;
+      lastDetected.current = key;
+      void ask(text, false, image);
+    };
+    if (confirmed) submit();
+    else autoTimer.current = setTimeout(submit, 350);
+  }
+  async function prepare() {
+    const result = await api<Analysis>("analyze", { question });
+    setAnalysis(result);
+    setNotice("已在本地提取题型并检索相关资料");
+  }
+  async function startAudio(kind: "microphone" | "system", sourceId = "") {
+    if (stateRef.current.paused) throw new Error("请先恢复任务");
+    const epoch = ++audioEpoch.current;
+    setAudioState("初始化本地模型…");
+    try {
+      await api("speech-start");
+      if (epoch !== audioEpoch.current) return;
+      await audio.current.start(
+        kind,
+        device,
+        sourceId,
+        (blob, metadata) => {
+          setAudioState(metadata.final ? "确认分句中…" : "临时识别中…");
+          void api<SpeechResult>("transcribe", { audio: blob, ...metadata })
+            .then((result) => {
+              if (epoch !== audioEpoch.current || result.skipped) return;
+              if (!result.final) {
+                if (
+                  !confirmedUtterances.current.has(result.utteranceId) &&
+                  result.text
+                )
+                  setPartialSpeech((previous) =>
+                    previous?.utteranceId === result.utteranceId &&
+                    previous.revision > result.revision
+                      ? previous
+                      : result,
+                  );
+              } else {
+                if (confirmedUtterances.current.has(result.utteranceId)) return;
+                confirmedUtterances.current.add(result.utteranceId);
+                if (confirmedUtterances.current.size > 80)
+                  confirmedUtterances.current.delete(
+                    confirmedUtterances.current.values().next().value!,
+                  );
+                setPartialSpeech((previous) =>
+                  previous?.utteranceId === result.utteranceId
+                    ? undefined
+                    : previous,
+                );
+                if (result.text) {
+                  setTranscripts((prev) => [
+                    ...prev.slice(-39),
+                    {
+                      text: result.text,
+                      source: kind === "microphone" ? "麦克风" : "系统音频",
+                      time: new Date().toLocaleTimeString("zh-CN", {
+                        hour12: false,
+                      }),
+                    },
+                  ]);
+                  if (isQuestion(result.text)) {
+                    changeQuestion(result.text);
+                    recordQuestion(result.text);
+                    autoQuestion(result.text);
+                  } else if (!stateRef.current.busy) changeQuestion(result.text);
+                }
+              }
+              setAudioState("正在聆听");
+            })
+            .catch((e) => {
+              if (epoch !== audioEpoch.current) return;
+              setError(String(e.message));
+              void stopAudio();
+            });
+        },
+        setLevel,
+        () => {
+          setError("音频设备连接已结束，请重新选择。");
+          void stopAudio();
+        },
+      );
+      if (epoch !== audioEpoch.current) {
+        await audio.current.stop();
+        return;
+      }
+      setAudioActive({ kind, sourceId });
+      setAudioState("正在聆听");
+    } catch (e) {
+      if (epoch === audioEpoch.current) {
+        setAudioState("未采集");
+        await audio.current.stop();
+        await api("speech-stop");
+      }
+      throw e;
+    }
+  }
+  async function stopAudio() {
+    audioEpoch.current++;
+    setPartialSpeech(undefined);
+    await audio.current.stop();
+    await api("speech-stop");
+    setAudioActive(undefined);
+    setAudioState("未采集");
+    setLevel(0);
+  }
+  function resetLocalTasks() {
+    if (stateRef.current.busy) markPractice(stateRef.current.question, {status:"review"});
+    audioEpoch.current++;
+    setPartialSpeech(undefined);
+    ocrEpoch.current++;
+    requestId.current = "";
+    clearTimeout(autoTimer.current);
+    stableScan.current.reset();
+    lastVisualFrame.current = "";
+    setAutoVision(false);
+    autoVisionRef.current = false;
+    lastDetected.current = "";
+    resumedAudio.current = undefined;
+    setScreenActive(false);
+    setScreenshot(undefined);
+    setImageAttachment(undefined);
+    setScreenState("未采集");
+    setScreenBusy(false);
+    setAudioActive(undefined);
+    setAudioState("未采集");
+    setLevel(0);
+    setPaused(false);
+    setBusy(false);
+    setRequestState("已停止");
+    stateRef.current.busy = false;
+    stateRef.current.paused = false;
+    stateRef.current.imageAttachment = undefined;
+  }
+  async function stopAll() {
+    resetLocalTasks();
+    await audio.current.stop();
+    await api("stop");
+    if (restoreAutoDetect.current !== undefined) {
+      const previous = restoreAutoDetect.current;
+      restoreAutoDetect.current = undefined;
+      await patch({autoDetect:previous});
+    }
+  }
+  async function togglePause() {
+    if (!paused) {
+      resumedAudio.current = audioActive;
+      audioEpoch.current++;
+      setPartialSpeech(undefined);
+      ocrEpoch.current++;
+      requestId.current = "";
+      clearTimeout(autoTimer.current);
+      stableScan.current.reset();
+      lastDetected.current = "";
+      await audio.current.stop();
+      setAudioActive(undefined);
+      setAudioState("已暂停");
+      setScreenBusy(false);
+      setPaused(true);
+      setBusy(false);
+      setRequestState("已暂停");
+      await api("pause", true);
+    } else {
+      await api("pause", false);
+      setPaused(false);
+      stateRef.current.paused = false;
+      setAudioState("未采集");
+      setRequestState("待命");
+      if (resumedAudio.current) {
+        const last = resumedAudio.current;
+        resumedAudio.current = undefined;
+        await startAudio(last.kind, last.sourceId);
+      }
+    }
+  }
+  useEffect(
+    () =>
+      window.copilot.onControl((command) => {
+        if (command === "stop") {
+          resetLocalTasks();
+          void audio.current.stop();
+          setScreenActive(false);
+          setAudioActive(undefined);
+          setAudioState("未采集");
+        }
+        if (command === "settings" || command === "stop") void refresh();
+        if (command === "ask") void ask();
+        if (command === "toggle-pause") void run(togglePause);
+        if (command === "emergency-stop") void run(stopAll);
+      }),
+    [refresh, ask, run, paused, audioActive],
+  );
+  async function openSources(kind: "ocr" | "audio") {
+    if (kind === "ocr") {
+      ocrEpoch.current++;
+      clearTimeout(autoTimer.current);
+      setScreenActive(false);
+      setScreenBusy(false);
+      setScreenState("请选择捕获来源");
+    }
+    setSources(await api<Source[]>("sources"));
+    setSourceModal(kind);
+  }
+  async function chooseSource(item: Source) {
+    if (sourceModal === "audio") {
+      setSourceModal(null);
+      await startAudio("system", item.id);
+      return;
+    }
+    const epoch = ++ocrEpoch.current;
+    clearTimeout(autoTimer.current);
+    stableScan.current.reset();
+    lastVisualFrame.current = "";
+    setScreenActive(false);
+    setScreenBusy(false);
+    setSourceSelecting(true);
+    try {
+      const selectedFrame = await api<Capture>("capture", { id: item.id });
+      if (epoch !== ocrEpoch.current) return;
+      setSource(item);
+      stateRef.current.source = item;
+      stateRef.current.crop = undefined;
+      stateRef.current.imageAttachment = undefined;
+      setScreenshot(undefined);
+      setImageAttachment(undefined);
+      setCrop(undefined);
+      setFrame(selectedFrame);
+      setSourceModal(null);
+      setScreenState("已选来源 · 等待识别");
+    } catch (error) {
+      if (epoch === ocrEpoch.current) throw error;
+    } finally { setSourceSelecting(false); }
+  }
+  async function capturePreview() {
+    const current = stateRef.current;
+    if (!current.source || current.paused)
+      throw new Error("请先选择屏幕，并确保任务未暂停");
+    const epoch = ocrEpoch.current;
+    const next = await api<Capture>("capture", {
+      id: current.source.id,
+      crop: current.crop,
+    });
+    if (epoch === ocrEpoch.current) {
+      setScreenshot(next);
+      setImageAttachment(undefined);
+      stateRef.current.imageAttachment = undefined;
+    }
+  }
+  async function performOCR(continuous = false) {
+    const { source, crop } = stateRef.current;
+    if (!source) throw new Error("请先选择屏幕或窗口");
+    if (stateRef.current.paused) return;
+    const epoch = ocrEpoch.current;
+    const attachImage = autoVisionRef.current;
+    setScreenBusy(true);
+    setScreenState("本地 OCR 中…");
+    try {
+      const result = await api<Omit<Capture, "image"> & { image?: string; text: string; language: string; frameKey: string }>(
+        "capture-ocr",
+        { id: source.id, crop, reuse: continuous, includeImage: !continuous || attachImage },
+      );
+      if (epoch !== ocrEpoch.current) return;
+      if (continuous && attachImage !== autoVisionRef.current) return "pending";
+      const image = result.image ? { image: result.image, width: result.width, height: result.height } : undefined;
+      const practice = stateRef.current.snapshot?.settings.mode === "practice";
+      const scan = practice ? parsePracticeScan(result.text) : {completed:false,questions:result.text.trim() ? [{text:result.text}] : []};
+      if (scan.completed) {
+        await stopAll();
+        setScreenState("页面显示已结束 · 已停止采集");
+        setNotice("已停止采集和请求；没有执行网页提交操作");
+        return;
+      }
+      if (!scan.questions.length) {
+        if (!continuous) throw new Error("未读到完整题目，请调整选区或放大题目");
+        stableScan.current.reset();
+        clearTimeout(autoTimer.current);
+        setScreenState("等待页面显示题目");
+        return "empty";
+      }
+      const stableText = scan.questions.map(q => `${q.number || ""}:${q.text}`).join("\n");
+      const identity = stableText + (attachImage ? result.frameKey : "");
+      const stable = !continuous || stableScan.current.observe(identity, attachImage);
+      if (practice && stable) updatePractice(collectPracticeQuestions(practiceRef.current, scan.questions));
+      if (scan.questions.length > 1) {
+        clearTimeout(autoTimer.current);
+        changeQuestion("");
+        setError(`同屏识别到 ${scan.questions.length} 题，已分别收录。请在本次识别记录中选择一题；不会将多题混在一次自动回答中。`);
+        setScreenState(stable ? "多题已收录 · 请选择" : "等待画面稳定");
+        return stable ? "ready" : "pending";
+      }
+      const scannedQuestion = scan.questions[0];
+      const nextText = scannedQuestion.text;
+      const numberedPrompt = "number" in scannedQuestion && Boolean(scannedQuestion.number) &&
+        nextText.replace(/^\s*第\s*\d+\s*题\s*/, "").trim().length >= 3;
+      const looksLikeQuestion = numberedPrompt ||
+        isQuestion(nextText) || requiresFigure(nextText) || /(?:单选|多选|判断|填空|问答|编程)题/.test(nextText) ||
+        /^(?:请)?(?:计算|求解|证明|简述|比较|分析|列出)/m.test(nextText);
+      const visualChanged = attachImage && lastVisualFrame.current !== result.frameKey;
+      if (visualChanged) {
+        lastVisualFrame.current = result.frameKey;
+        markPractice(nextText, {status:"recorded",answer:""});
+      }
+      const textChanged = questionKey(nextText) !== questionKey(stateRef.current.question);
+      if (visualChanged || textChanged) changeQuestion(nextText, visualChanged);
+      if (!continuous) setScreenshot(image);
+      setScreenState(!stable ? "等待两次画面稳定 · 选区应避开计时器" :
+        continuous && !looksLikeQuestion ? "未确认题干 · 请核对选区" : `本地 OCR · ${result.language}`);
+      if (continuous && stable && looksLikeQuestion) autoQuestion(nextText, attachImage ? image : undefined, true);
+      if (!continuous || textChanged) {
+        const nextAnalysis = await api<Analysis>("analyze", { question: nextText });
+        if (epoch === ocrEpoch.current && questionKey(stateRef.current.question) === questionKey(nextText)) setAnalysis(nextAnalysis);
+      }
+      return stable ? "ready" : "pending";
+    } catch (error) {
+      if (epoch === ocrEpoch.current)
+        setScreenState("识别失败 · 请检查来源与选区");
+      throw error;
+    } finally {
+      if (epoch === ocrEpoch.current) setScreenBusy(false);
+    }
+  }
+  useEffect(() => {
+    if (!screenActive || paused) return;
+    let stopped = false;
+    let emptyScans = 0;
+    let confirming = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function loop() {
+      let delay = 1200;
+      try {
+        const status = await performOCR(true);
+        if (stopped) return;
+        emptyScans = status === "empty" ? emptyScans + 1 : 0;
+        if (emptyScans >= 3) throw new Error("连续三次未识别到题目，请检查浏览器是否可见并调整选区");
+        if ((status === "pending" && !confirming) || status === "empty") delay = 300;
+        confirming = status === "pending";
+      } catch (e) {
+        if (!stopped) {
+          setError(String((e as Error).message));
+          setScreenActive(false);
+          setScreenState("识别已停止");
+        }
+        return;
+      }
+      if (!stopped) timer = setTimeout(loop, delay);
+    }
+    timer = setTimeout(loop, 100);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [screenActive, paused]);
+  async function enumerateDevices() {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    setDevices(all.filter((d) => d.kind === "audioinput"));
+  }
+  async function saveEditor() {
+    if (!editor?.content?.trim()) throw new Error("请输入资料内容");
+    await api("material-save", {
+      ...editor,
+      title: editor.title || "未命名资料",
+      kind: editor.kind || "技术笔记",
+    });
+    setEditor(undefined);
+    await refresh();
+    setNotice("资料已保存到本机");
+  }
+  if (!snapshot)
+    return (
+      <div className="loading">
+        <Sparkles size={30} />
+        <p>{error || "正在打开本地工作空间…"}</p>
+      </div>
+    );
+  const settings = snapshot.settings;
+  const compact = settings.compact;
+  const modelReady = canAsk(settings);
+  const backendLabel = settings.answerBackend === "codex"
+    ? "本机 Codex"
+    : settings.gptSearchFast
+      ? "GPT 搜索快答"
+      : settings.model || "API 问答";
+  const showSettings = (section: SettingsSection) => {
+    setSettingsSection(section);
+    setPage("settings");
+  };
+  const currentPage = pages.find((item) => item.id === page);
+  if (settings.overlay)
+    return (
+      <UsageView
+        question={question}
+        answer={answer}
+        citations={citations}
+        onEditCitations={() => setCitations([])}
+        onQuestion={text => changeQuestion(text, false, true)}
+        onAnswer={setAnswer}
+        onAsk={() => void ask()}
+        partialText={partialSpeech?.text}
+        status={
+          (imageAttachment ? "附图已确认 · " : "") +
+          (paused
+            ? "已暂停"
+            : settings.clickThrough
+              ? "鼠标穿透中"
+              : busy && usesSearchFast(settings)
+                ? requestState
+                : audioActive
+                ? "音频采集中"
+                : screenActive
+                  ? "屏幕识别中"
+                  : busy
+                    ? "回答中"
+                    : "")
+        }
+        error={error}
+        background={settings.overlayBackground}
+        textColor={settings.overlayText}
+        onManage={() => void run(() => patch({ overlay: false }))}
+      />
+    );
+
+  return (
+    <div className={`app ${compact ? "compact" : ""}`}>
+      <header className="titlebar">
+        <div className="brand">
+          <span className="brand-mark">
+            <AudioLines size={18} />
+          </span>
+          <b>Interview Copilot</b>
+          <span className="version">个人版 / {snapshot.version}</span>
+        </div>
+        <div className="window-actions">
+          <button
+            title={settings.alwaysOnTop ? "取消置顶" : "窗口置顶"}
+            className={settings.alwaysOnTop ? "tint" : ""}
+            onClick={() =>
+              void run(() => patch({ alwaysOnTop: !settings.alwaysOnTop }))
+            }
+          >
+            <Pin size={14} />
+          </button>
+          <button
+            title={compact ? "展开窗口" : "紧凑模式"}
+            onClick={() => void run(() => patch({ compact: !compact }))}
+          >
+            <Layers size={14} />
+          </button>
+          <button title="最小化" onClick={() => void api("window", "minimize")}>
+            <Minus size={15} />
+          </button>
+          <button
+            title="最大化 / 还原"
+            onClick={() => void api("window", "maximize")}
+          >
+            <Maximize2 size={13} />
+          </button>
+          <button
+            className="close"
+            title="退出"
+            onClick={() => void api("window", "close")}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      </header>
+      <div className="shell">
+        <aside className="sidebar">
+          <div className="workspace-label">面试助手</div>
+          <nav aria-label="主导航">
+            {pages.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                aria-label={label}
+                aria-current={page === id ? "page" : undefined}
+                className={page === id ? "selected" : ""}
+                onClick={() => setPage(id)}
+                title={label}
+              >
+                <Icon size={18} />
+                <span>{label}</span>
+                {id === "library" && <small>{snapshot.materials.length}</small>}
+              </button>
+            ))}
+          </nav>
+          <div className="sidebar-bottom">
+            <div className="local-card">
+              <ShieldCheck size={19} />
+              <div>
+                <b>资料存于本机</b>
+                <p>仅按需发送相关文字</p>
+              </div>
+            </div>
+          </div>
+        </aside>
+        <div className="main-column">
+          <main ref={mainRef}>
+            <div className="main-heading">
+              <div>
+                <h1>{currentPage?.label}</h1>
+                <p>
+                  {page === "workspace" && settings.mode === "practice"
+                    ? "用于练习和明确允许 AI 辅助的测评。"
+                    : currentPage?.description}
+                </p>
+              </div>
+              {page === "workspace" && (
+                <button
+                  className="overlay-entry"
+                  title="Ctrl+Shift+O"
+                  onClick={() => void run(() => patch({ overlay: true }))}
+                >
+                  <Layers size={15} />
+                  近透明悬浮
+                </button>
+              )}
+            </div>
+            {error && !sourceModal && (
+              <div className="error" role="alert">
+                <CircleHelp size={16} />
+                <span>{error}</span>
+                <button title="关闭提示" onClick={() => setError("")}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+            {notice && (
+              <div className="toast" role="status">
+                <Check size={15} />
+                {notice}
+              </div>
+            )}
+            {page === "workspace" && (
+              <>
+                <div className="mode-row">
+                  <div
+                    className="mode-switch"
+                    role="group"
+                    aria-label="问答模式"
+                  >
+                    <button
+                      className={settings.mode === "interview" ? "active" : ""}
+                      aria-pressed={settings.mode === "interview"}
+                      onClick={() =>
+                        void run(() => patch({ mode: "interview" }))
+                      }
+                    >
+                      <Mic size={16} />
+                      面试模式
+                    </button>
+                    <button
+                      className={settings.mode === "practice" ? "active" : ""}
+                      aria-pressed={settings.mode === "practice"}
+                      onClick={() =>
+                        void run(() => patch({ mode: "practice" }))
+                      }
+                    >
+                      <ScanLine size={16} />
+                      线上测试
+                    </button>
+                  </div>
+                  <button
+                    className={`model-status ${modelReady ? "connected" : ""}`}
+                    aria-label={
+                      modelReady
+                        ? `当前问答服务 ${backendLabel}`
+                        : "问答未启用 · 配置模型"
+                    }
+                    title={modelReady ? backendLabel : "打开模型与问答设置"}
+                    onClick={() => showSettings("connection")}
+                  >
+                    <KeyRound size={14} />
+                    <span>
+                      {modelReady ? (
+                        backendLabel
+                      ) : (
+                        <>
+                          <span className="model-off">问答未启用 · </span>
+                          配置模型
+                        </>
+                      )}
+                    </span>
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+                <section
+                  className="panel source-panel"
+                  aria-labelledby="source-heading"
+                >
+                  <div className="source-header">
+                    <div>
+                      <h2 id="source-heading">问题来源</h2>
+                      <p>直接输入文字，或从音频、屏幕收录。</p>
+                    </div>
+                    <button
+                      className="auto-answer-status"
+                      onClick={() => showSettings("connection")}
+                    >
+                      自动回答{settings.autoDetect ? "已开启" : "已关闭"}
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
+                  <div className="source-groups">
+                    <div
+                      className="source-group"
+                      role="group"
+                      aria-labelledby="audio-heading"
+                    >
+                      <h3 id="audio-heading">
+                        <AudioLines size={15} /> 音频转录
+                      </h3>
+                      <div className="source-actions">
+                        <button
+                          disabled={
+                            paused ||
+                            Boolean(audioActive) ||
+                            audioState.includes("初始化") ||
+                            !modelReady
+                          }
+                          title={
+                            modelReady
+                              ? "确认完整问题后自动生成简短答案"
+                              : "请先在模型与问答设置中启用问答"
+                          }
+                          onClick={() =>
+                            void run(async () => {
+                              if (restoreAutoDetect.current === undefined)
+                                restoreAutoDetect.current = settings.autoDetect;
+                              try {
+                                await patch({
+                                  autoDetect: true,
+                                  answerStyle: "仅答案",
+                                });
+                                await startAudio("microphone");
+                                setNotice(
+                                  "语音快答已启动。停顿并确认问题后会自动生成答案。",
+                                );
+                              } catch (error) {
+                                const previous = restoreAutoDetect.current;
+                                restoreAutoDetect.current = undefined;
+                                if (previous !== undefined)
+                                  await patch({ autoDetect: previous });
+                                throw error;
+                              }
+                            })
+                          }
+                        >
+                          语音快答（麦克风）
+                        </button>
+                        <button
+                          disabled={paused || audioState.includes("初始化")}
+                          className={audioActive ? "recording" : ""}
+                          onClick={() =>
+                            void run(() =>
+                              audioActive
+                                ? stopAudio()
+                                : startAudio("microphone"),
+                            )
+                          }
+                        >
+                          <Mic size={15} />
+                          {audioActive ? "停止音频" : "麦克风"}
+                        </button>
+                        <button
+                          disabled={
+                            paused ||
+                            Boolean(audioActive) ||
+                            audioState.includes("初始化")
+                          }
+                          onClick={() => void run(() => openSources("audio"))}
+                        >
+                          <AudioLines size={15} />
+                          系统音频
+                        </button>
+                      </div>
+                      {audioActive && (
+                        <div className="audio-meter">
+                          <div>
+                            <span
+                              style={{
+                                width: `${Math.min(100, level * 600)}%`,
+                              }}
+                            />
+                          </div>
+                          <small>
+                            {audioActive.kind === "system"
+                              ? "系统音频回环"
+                              : "麦克风"}{" "}
+                            · {level < 0.005 ? "等待声音" : "检测到声音"}
+                          </small>
+                        </div>
+                      )}
+                    </div>
+                    <div
+                      className="source-group screen-source"
+                      role="group"
+                      aria-labelledby="screen-heading"
+                    >
+                      <h3 id="screen-heading">
+                        <ScanLine size={15} /> 屏幕识别
+                      </h3>
+                      <div className="source-actions">
+                        <button
+                          disabled={paused}
+                          onClick={() => void run(() => openSources("ocr"))}
+                        >
+                          <Monitor size={15} />
+                          选择屏幕
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  {source && (
+                    <div className="capture-control">
+                      <b>
+                        <Monitor size={13} />
+                        <span title={source.name}>{source.name}</span>
+                      </b>
+                      <div className="button-row">
+                        <button
+                          disabled={paused || screenBusy}
+                          onClick={() => void run(() => performOCR())}
+                        >
+                          <ScanLine size={14} />
+                          {screenBusy ? "识别中…" : "手动 OCR"}
+                        </button>
+                        <button
+                          disabled={paused || screenBusy}
+                          onClick={() =>
+                            void run(async () => {
+                              setFrame(
+                                await api<Capture>("capture", {
+                                  id: source.id,
+                                }),
+                              );
+                            })
+                          }
+                        >
+                          调整选区
+                        </button>
+                        <label className="check-label">
+                          <input
+                            type="checkbox"
+                            checked={screenActive}
+                            disabled={paused}
+                            onChange={(e) => {
+                              ocrEpoch.current++;
+                              stableScan.current.reset();
+                              clearTimeout(autoTimer.current);
+                              setScreenBusy(false);
+                              setScreenActive(e.target.checked);
+                              if (!e.target.checked)
+                                setScreenState("连续识别已停止");
+                            }}
+                          />
+                          连续识别
+                        </label>
+                      </div>
+                    </div>
+                  )}
+                  {source && (
+                    <label className="check-label auto-vision">
+                      <input
+                        aria-label="本轮自动回答附上选区截图"
+                        type="checkbox"
+                        checked={autoVision}
+                        disabled={!imageAvailable || paused}
+                        onChange={(e) => {
+                          setAutoVision(e.target.checked);
+                          autoVisionRef.current = e.target.checked;
+                          stableScan.current.reset();
+                          lastVisualFrame.current = "";
+                          clearTimeout(autoTimer.current);
+                          lastDetected.current = "";
+                        }}
+                      />
+                      <span>
+                        本轮自动回答附上选区截图{" "}
+                        <small>会发送至当前服务，可能产生图像用量。</small>
+                      </span>
+                    </label>
+                  )}
+                  {source && (
+                    <CaptureAttachment
+                      screenshot={screenshot}
+                      attached={imageAttachment}
+                      enabled={imageAvailable}
+                      disabled={paused || screenBusy || busy}
+                      onCapture={() => void run(capturePreview)}
+                      onAttach={() => {
+                        if (screenshot) {
+                          setImageAttachment(screenshot);
+                          setNotice(
+                            "已确认本次附图，下一次手动提问会发送该图片",
+                          );
+                        }
+                      }}
+                      onRemove={() => setImageAttachment(undefined)}
+                    />
+                  )}
+                </section>
+                <div className="work-grid">
+                  <section className="panel input-panel">
+                    <div className="panel-heading">
+                      <FileText size={16} />
+                      <h2>
+                        {settings.mode === "interview"
+                          ? "当前问题"
+                          : "识别题目"}
+                      </h2>
+                    </div>
+                    <textarea
+                      className="question"
+                      aria-label="当前问题"
+                      placeholder={
+                        settings.mode === "interview"
+                          ? "输入面试问题，或在上方开启语音转录。"
+                          : "粘贴完整题目和选项，或在上方选择屏幕进行识别。"
+                      }
+                      value={question}
+                      onChange={(e) =>
+                        changeQuestion(e.target.value, false, true)
+                      }
+                    />
+                    {partialSpeech?.text && (
+                      <p className="speech-partial" role="status">
+                        临时识别（待确认）：{partialSpeech.text}
+                      </p>
+                    )}
+                    <div className="input-meta">
+                      <span>
+                        {question.length.toLocaleString()} / 16,000 字
+                      </span>
+                      <button
+                        disabled={!question || busy}
+                        onClick={() => {
+                          changeQuestion("", true);
+                          setAnalysis(undefined);
+                          setAnswer("");
+                          lastDetected.current = "";
+                        }}
+                      >
+                        清除当前题目
+                      </button>
+                    </div>
+                    <div className="question-bottom">
+                      <label className="answer-style">
+                        <span>回答风格</span>
+                        <select
+                          aria-label="回答风格"
+                          value={
+                            usesSearchFast(settings)
+                              ? "仅答案"
+                              : settings.answerStyle
+                          }
+                          disabled={usesSearchFast(settings)}
+                          onChange={(e) =>
+                            void run(() =>
+                              patch({
+                                answerStyle: e.target.value as AnswerStyle,
+                              }),
+                            )
+                          }
+                        >
+                          {styles.map((s) => (
+                            <option key={s}>{s}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        className="primary"
+                        disabled={busy || paused || !question.trim()}
+                        onClick={() => void ask()}
+                      >
+                        <Sparkles size={16} />
+                        {busy ? "生成中…" : "生成回答"}
+                      </button>
+                    </div>
+                  </section>
+                  <section className="panel answer-panel">
+                    <div className="panel-heading">
+                      <Clipboard size={16} />
+                      <h2>回答内容</h2>
+                      {analysis && <span className="tag">{analysis.type}</span>}
+                      <button
+                        className="copy-answer"
+                        disabled={!answer}
+                        onClick={() =>
+                          void run(async () => {
+                            await api("copy", answer);
+                            setNotice("回答已复制");
+                          })
+                        }
+                      >
+                        复制回答
+                      </button>
+                    </div>
+                    {answer && citations.length > 0 ? (
+                      <CitedAnswer
+                        answer={answer}
+                        citations={citations}
+                        onEdit={() => setCitations([])}
+                      />
+                    ) : answer ? (
+                      <textarea
+                        className="answer-content"
+                        aria-label="回答内容（可编辑）"
+                        value={answer}
+                        onChange={(e) => setAnswer(e.target.value)}
+                      />
+                    ) : (
+                      <div className="empty-answer">
+                        <FileText size={24} />
+                        <h3>{busy ? requestState : "暂无回答"}</h3>
+                        <p>
+                          {busy
+                            ? "生成的内容会显示在这里。"
+                            : "核对问题后，点击「生成回答」。"}
+                        </p>
+                      </div>
+                    )}
+                    <div className="answer-footer">
+                      <span>
+                        <ShieldCheck size={13} />
+                        {imageAttachment
+                          ? "下次手动提问将发送已确认的附图"
+                          : usesSearchFast(settings)
+                            ? "搜索快答 · 仅答案"
+                            : "按需引用本地资料"}
+                      </span>
+                      <button
+                        disabled={!question.trim() || busy || paused}
+                        title="重新生成会消耗当前服务的用量"
+                        onClick={() => void ask(undefined, true)}
+                      >
+                        重新生成
+                      </button>
+                    </div>
+                  </section>
+                </div>
+                {settings.mode === "practice" && (
+                  <PracticeSession
+                    questions={practiceQuestions}
+                    onSelect={(q) => {
+                      changeQuestion(q.text);
+                      setCitations([]);
+                      setAnswer(q.answer);
+                      setRequestState(q.answer ? "本次记录" : "等待本题回答");
+                      setError("");
+                    }}
+                    onCopy={() =>
+                      void run(async () => {
+                        await api("copy", practiceReport(practiceRef.current));
+                        setNotice("本次记录已复制");
+                      })
+                    }
+                    onClear={() =>
+                      void run(async () => {
+                        await stopAll();
+                        changeQuestion("");
+                        updatePractice([]);
+                      })
+                    }
+                  />
+                )}
+                <section className="panel context-panel">
+                  <div className="context-header">
+                    <div>
+                      <BookOpen size={16} />
+                      <h2>本地资料引用</h2>
+                      <span className="tag">
+                        {analysis?.evidence.length || 0} 个相关片段
+                      </span>
+                    </div>
+                    <button
+                      onClick={() => void run(prepare)}
+                      disabled={!question.trim() || busy}
+                    >
+                      本地检索
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
+                  {analysis ? (
+                    <div className="evidence-list">
+                      {analysis.evidence.map((e, i) => (
+                        <article key={i}>
+                          <b>{e.title}</b>
+                          <p>{e.excerpt}</p>
+                        </article>
+                      ))}
+                      {analysis.warnings.map((w) => (
+                        <p className="muted warning" key={w}>
+                          {w}
+                        </p>
+                      ))}
+                      <button
+                        className="text-button"
+                        onClick={() =>
+                          void run(async () => {
+                            await api("copy", analysis.prompt);
+                            setNotice("请求预览已复制");
+                          })
+                        }
+                      >
+                        复制将发送的内容
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="muted context-empty">
+                      {snapshot.materials.length
+                        ? "输入问题后进行本地检索，查看相关经历片段。"
+                        : "暂无个人资料。可添加简历或项目经历供问答检索。"}
+                      <button onClick={() => setPage("library")}>
+                        管理资料
+                        <ArrowRight size={13} />
+                      </button>
+                    </p>
+                  )}
+                </section>
+                {transcripts.length > 0 && (
+                  <section className="panel transcript-panel">
+                    <div className="context-header">
+                      <h2>本地转录 · 已确认分句</h2>
+                      <button onClick={() => setTranscripts([])}>
+                        清空转录
+                      </button>
+                    </div>
+                    {transcripts.map((t, i) => (
+                      <p key={i}>
+                        <small>
+                          {t.time} · {t.source}
+                        </small>
+                        {t.text}
+                      </p>
+                    ))}
+                  </section>
+                )}
+              </>
+            )}
+            {page === "library" && (
+              <>
+                <div className="page-toolbar">
+                  <span>{snapshot.materials.length} 份本地资料</span>
+                  <div>
+                    <button
+                      onClick={() =>
+                        void run(async () => {
+                          await api("material-import");
+                          await refresh();
+                        })
+                      }
+                    >
+                      <Upload size={16} />
+                      导入 PDF / DOCX / TXT
+                    </button>
+                    <button
+                      className="primary"
+                      onClick={() =>
+                        setEditor({ title: "", kind: "项目经历", content: "" })
+                      }
+                    >
+                      <Plus size={16} />
+                      添加资料
+                    </button>
+                  </div>
+                </div>
+                <div className="material-grid">
+                  {snapshot.materials.map((m) => (
+                    <article className="panel material" key={m.id}>
+                      <div>
+                        <FileText size={22} />
+                        <span className="tag">{m.kind}</span>
+                      </div>
+                      <h3>{m.title}</h3>
+                      <p>{m.content.slice(0, 150)}</p>
+                      <footer>
+                        <small>
+                          {m.content.length.toLocaleString()} 字 · 本地
+                        </small>
+                        <button onClick={() => setEditor(m)}>
+                          编辑资料
+                          <ChevronRight size={13} />
+                        </button>
+                      </footer>
+                    </article>
+                  ))}
+                </div>
+                {!snapshot.materials.length && (
+                  <div className="empty-page">
+                    <BookOpen size={42} />
+                    <h2>暂无个人资料</h2>
+                    <p>可导入现有文件，也可手动添加项目经历。</p>
+                    <button
+                      onClick={() =>
+                        setEditor({ title: "", kind: "简历", content: "" })
+                      }
+                    >
+                      添加第一份资料
+                      <Plus size={15} />
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+            {page === "history" && (
+              <>
+                <div className="page-toolbar">
+                  <span>
+                    {snapshot.history.length} 条完成记录 ·{" "}
+                    {settings.saveHistory ? "记录已开启" : "记录已关闭"}
+                  </span>
+                  <button
+                    className="danger-text"
+                    onClick={() => setConfirmClear(true)}
+                    disabled={!snapshot.history.length}
+                  >
+                    <Trash2 size={15} />
+                    清空历史
+                  </button>
+                </div>
+                {snapshot.history.map((h) => (
+                  <article className="panel history-item" key={h.id}>
+                    <div>
+                      <span className="tag">{h.type}</span>
+                      <small>
+                        {new Date(h.createdAt).toLocaleString("zh-CN")}
+                      </small>
+                    </div>
+                    <h3>{h.question}</h3>
+                    <p>{h.answer.slice(0, 180)}</p>
+                    <button
+                      onClick={() => {
+                        changeQuestion(h.question);
+                        setAnswer(h.answer);
+                        setCitations([]);
+                        setAnalysis(undefined);
+                        setPage("workspace");
+                      }}
+                    >
+                      查看与继续
+                      <ArrowRight size={14} />
+                    </button>
+                  </article>
+                ))}
+                {!snapshot.history.length && (
+                  <div className="empty-page">
+                    <History size={42} />
+                    <h2>暂无历史记录</h2>
+                    <p>
+                      {settings.saveHistory
+                        ? "回答完成后会保存到这里。"
+                        : "可在「数据与历史」中开启问答历史。"}
+                    </p>
+                    {!settings.saveHistory && (
+                      <button onClick={() => showSettings("data")}>
+                        打开历史设置
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+            {page === "settings" && (
+              <div className="settings-stack">
+                <nav className="settings-nav" aria-label="设置分类">
+                  {settingsSections.map(({ id, label, icon: Icon }) => (
+                    <button
+                      key={id}
+                      aria-current={settingsSection === id ? "true" : undefined}
+                      aria-controls={"settings-" + id}
+                      onClick={() => setSettingsSection(id)}
+                    >
+                      <Icon size={15} />
+                      {label}
+                    </button>
+                  ))}
+                </nav>
+                <div
+                  id="settings-connection"
+                  hidden={settingsSection !== "connection"}
+                >
+                  <ConnectionPanel
+                    snapshot={snapshot}
+                    refresh={refresh}
+                    onError={setError}
+                    patch={patch}
+                  />
+                </div>
+                <div id="settings-speech" hidden={settingsSection !== "speech"}>
+                  <section className="panel settings-panel">
+                    <div className="section-title">
+                      <Mic size={18} />
+                      <h2>本地语音转录</h2>
+                      <span className="tag">faster-whisper / CPU int8</span>
+                    </div>
+                    <p className="muted">
+                      原始音频留在本机，临时 WAV
+                      在转录后删除。不使用云端转录，不自动下载模型。
+                    </p>
+                    <label>
+                      Python 解释器
+                      <div className="path-row">
+                        <code>
+                          {settings.pythonPath ||
+                            "未选择（需安装 faster-whisper）"}
+                        </code>
+                        <button
+                          aria-label="选择 python.exe"
+                          onClick={() =>
+                            void run(async () => {
+                              const s = await api<Settings>("choose-python");
+                              setSnapshot({ ...snapshot, settings: s });
+                            })
+                          }
+                        >
+                          选择 python.exe
+                        </button>
+                      </div>
+                    </label>
+                    <label>
+                      本地模型目录
+                      <div className="path-row">
+                        <code>
+                          {settings.modelPath || "未选择（需包含 model.bin）"}
+                        </code>
+                        <button
+                          aria-label="选择模型"
+                          onClick={() =>
+                            void run(async () => {
+                              const s = await api<Settings>("choose-model");
+                              setSnapshot({ ...snapshot, settings: s });
+                            })
+                          }
+                        >
+                          选择模型
+                        </button>
+                      </div>
+                    </label>
+                    <label>
+                      麦克风设备
+                      <div className="field-row">
+                        <select
+                          value={device}
+                          onChange={(e) => setDevice(e.target.value)}
+                          aria-label="麦克风设备"
+                        >
+                          <option value="">系统默认输入</option>
+                          {devices.map((d, i) => (
+                            <option value={d.deviceId} key={d.deviceId}>
+                              {d.label || `输入设备 ${i + 1}`}
+                            </option>
+                          ))}
+                        </select>
+                        <button onClick={() => void run(enumerateDevices)}>
+                          刷新设备
+                        </button>
+                        <button
+                          onClick={() =>
+                            void run(async () => {
+                              await api("speech-start");
+                              setNotice("本地转录模型已成功加载");
+                              await api("speech-stop");
+                            })
+                          }
+                        >
+                          检查转录环境
+                        </button>
+                      </div>
+                    </label>
+                    <p className="muted">
+                      初始化方法见项目 README：运行 native/setup-speech.ps1
+                      后选择生成的 Python 与模型目录。
+                    </p>
+                  </section>
+                </div>
+                <div
+                  id="settings-window"
+                  className="settings-group"
+                  hidden={settingsSection !== "window"}
+                >
+                  <section className="panel settings-panel">
+                    <div className="section-title">
+                      <Layers size={18} />
+                      <h2>近透明悬浮</h2>
+                    </div>
+                    <p className="muted">
+                      保留回答文字，让下方软件内容透过背景。背景不透明度可设为
+                      0%–50%，默认 4%；黑白文字可切换。
+                    </p>
+                    <div className="button-row">
+                      <button
+                        className="primary"
+                        onClick={() => void run(() => patch({ overlay: true }))}
+                      >
+                        进入近透明模式
+                      </button>
+                      <span className="muted">
+                        Ctrl+Shift+O 切换 · Ctrl+Shift+I 鼠标穿透
+                      </span>
+                    </div>
+                    <label>
+                      悬浮背景不透明度 ·{" "}
+                      {Math.round(settings.overlayBackground * 100)}%
+                      <input
+                        aria-label="悬浮背景不透明度"
+                        type="range"
+                        min="0"
+                        max="0.5"
+                        step="0.01"
+                        value={settings.overlayBackground}
+                        onChange={(e) =>
+                          void run(() =>
+                            patch({
+                              overlayBackground: Number(e.target.value),
+                            }),
+                          )
+                        }
+                      />
+                    </label>
+                    <label>
+                      悬浮文字配色
+                      <select
+                        aria-label="悬浮文字配色"
+                        value={settings.overlayText}
+                        onChange={(e) =>
+                          void run(() =>
+                            patch({
+                              overlayText: e.target.value as "light" | "dark",
+                            }),
+                          )
+                        }
+                      >
+                        <option value="dark">深色文字（适合浅色软件）</option>
+                        <option value="light">浅色文字（适合深色软件）</option>
+                      </select>
+                    </label>
+                    <p className="muted">
+                      {snapshot.overlayShortcutsRegistered
+                        ? "恢复快捷键已注册。鼠标穿透开启时，点击会交给下方软件。"
+                        : "快捷键被占用，鼠标穿透已锁定，请关闭占用程序后重启。"}
+                    </p>
+                  </section>
+                  <section className="panel settings-panel">
+                    <div className="section-title">
+                      <Settings2 size={18} />
+                      <h2>窗口与隐私</h2>
+                    </div>
+                    <label className="switch-row">
+                      <div>
+                        <b>启动时仅在后台运行</b>
+                        <p>
+                          下次打开时不显示窗口。仅启动程序，不会自动开启录音、截图或
+                          API 请求。
+                        </p>
+                      </div>
+                      <input
+                        aria-label="启动时仅在后台运行"
+                        type="checkbox"
+                        checked={settings.startInBackground}
+                        onChange={(e) =>
+                          void run(() =>
+                            patch({ startInBackground: e.target.checked }),
+                          )
+                        }
+                      />
+                    </label>
+                    <label className="switch-row">
+                      <div>
+                        <b>显示任务栏图标</b>
+                        <p>关闭后，打开管理界面时也不显示应用的任务栏按钮。</p>
+                      </div>
+                      <input
+                        aria-label="显示任务栏图标"
+                        type="checkbox"
+                        checked={settings.showTaskbarIcon}
+                        onChange={(e) =>
+                          void run(() =>
+                            patch({ showTaskbarIcon: e.target.checked }),
+                          )
+                        }
+                      />
+                    </label>
+                    <label className="switch-row">
+                      <div>
+                        <b>显示托盘图标</b>
+                        <p>
+                          关闭前必须成功注册恢复和退出快捷键。程序仍作为正常系统进程运行。
+                        </p>
+                      </div>
+                      <input
+                        aria-label="显示托盘图标"
+                        type="checkbox"
+                        checked={settings.showTrayIcon}
+                        onChange={(e) =>
+                          void run(() =>
+                            patch({ showTrayIcon: e.target.checked }),
+                          )
+                        }
+                      />
+                    </label>
+                    <p className="muted" role="status">
+                      {snapshot.desktop.visibilityFallback ||
+                        `显示/隐藏：${settings.shortcut}；退出后台程序：Ctrl+Shift+Q${snapshot.desktop.exitShortcutRegistered ? "（已注册）" : "（被占用，请保留托盘）"}。`}
+                    </p>
+                    <div className="button-row">
+                      <button
+                        onClick={() =>
+                          void run(async () => {
+                            await patch({
+                              startInBackground: true,
+                              showTaskbarIcon: false,
+                              showTrayIcon: false,
+                              closeToTray: true,
+                            });
+                            await api("window", "background");
+                          })
+                        }
+                      >
+                        启用无图标后台启动
+                      </button>
+                      <button onClick={() => void api("window", "quit")}>
+                        退出后台程序
+                      </button>
+                    </div>
+                    <label className="switch-row">
+                      <div>
+                        <b>从屏幕捕获中排除此窗口</b>
+                        <p>
+                          让支持此功能的共享或录屏程序排除本窗口。使用前检查共享预览；不保证所有软件和捕获方式有效。
+                        </p>
+                      </div>
+                      <input
+                        aria-label="从屏幕捕获中排除此窗口"
+                        type="checkbox"
+                        checked={settings.captureProtection}
+                        disabled={!snapshot.desktop.captureProtectionSupported}
+                        onChange={(e) =>
+                          void run(() =>
+                            patch({ captureProtection: e.target.checked }),
+                          )
+                        }
+                      />
+                    </label>
+                    <p className="muted" role="status">
+                      {snapshot.desktop.captureProtectionApplied
+                        ? "系统已应用窗口捕获排除，请以实际共享预览为准。"
+                        : "窗口捕获排除未启用，屏幕共享可能包含本窗口。"}
+                    </p>
+                    <label className="switch-row">
+                      <div>
+                        <b>关闭窗口时继续后台运行</b>
+                        <p>
+                          隐藏界面后，已启动的采集和问答会继续。使用显示快捷键或托盘恢复；Ctrl+Shift+Q
+                          退出。
+                        </p>
+                      </div>
+                      <input
+                        aria-label="关闭窗口时继续后台运行"
+                        type="checkbox"
+                        checked={settings.closeToTray}
+                        disabled={
+                          !snapshot.desktop.trayAvailable &&
+                          !snapshot.shortcutRegistered
+                        }
+                        onChange={(e) =>
+                          void run(() =>
+                            patch({ closeToTray: e.target.checked }),
+                          )
+                        }
+                      />
+                    </label>
+                    <div className="button-row">
+                      <button
+                        onClick={() =>
+                          void run(() => api("window", "background"))
+                        }
+                      >
+                        后台运行（隐藏窗口）
+                      </button>
+                      <span className="muted">
+                        {snapshot.desktop.trayAvailable
+                          ? "托盘入口可用"
+                          : "托盘入口不可用，请使用恢复快捷键"}
+                      </span>
+                    </div>
+                    <label>
+                      窗口不透明度 · {Math.round(settings.opacity * 100)}%
+                      <input
+                        aria-label="窗口不透明度"
+                        type="range"
+                        min="0.35"
+                        max="1"
+                        step="0.05"
+                        value={settings.opacity}
+                        onChange={(e) =>
+                          void run(() =>
+                            patch({ opacity: Number(e.target.value) }),
+                          )
+                        }
+                      />
+                    </label>
+                    <label>
+                      显示 / 隐藏快捷键
+                      <div className="field-row">
+                        <input
+                          aria-label="快捷键"
+                          placeholder={settings.shortcut}
+                          value={shortcut}
+                          onChange={(e) => setShortcut(e.target.value)}
+                        />
+                        <button
+                          onClick={() =>
+                            void run(async () => {
+                              await patch({
+                                shortcut: shortcut || settings.shortcut,
+                              });
+                              setNotice("全局快捷键已注册");
+                            })
+                          }
+                        >
+                          应用快捷键
+                        </button>
+                      </div>
+                      <small className="muted">
+                        {snapshot.shortcutRegistered
+                          ? "注册成功"
+                          : "注册失败，请更换组合"}{" "}
+                        · Electron 格式，例如 CommandOrControl+Shift+Space
+                      </small>
+                    </label>
+                  </section>
+                </div>
+                <div id="settings-data" hidden={settingsSection !== "data"}>
+                  <section className="panel settings-panel">
+                    <div className="section-title">
+                      <ShieldCheck size={18} />
+                      <h2>数据与历史</h2>
+                    </div>
+                    <label className="switch-row">
+                      <div>
+                        <b>保留问答历史</b>
+                        <p>仅保留成功完成的文字问答；关闭后不再保存新记录。</p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={settings.saveHistory}
+                        onChange={(e) =>
+                          void run(() =>
+                            patch({ saveHistory: e.target.checked }),
+                          )
+                        }
+                      />
+                    </label>
+                    <div className="data-location">
+                      <span>本地数据目录</span>
+                      <code>{snapshot.dataPath}</code>
+                      <button onClick={() => void api("open-data")}>
+                        打开文件夹
+                        <ArrowRight size={13} />
+                      </button>
+                    </div>
+                    <button
+                      className="danger-text"
+                      onClick={() =>
+                        void run(async () => {
+                          if (await api<boolean>("delete-all")) {
+                            await stopAll();
+                            setQuestion("");
+                            setAnswer("");
+                            setAnalysis(undefined);
+                            setTranscripts([]);
+                            await refresh();
+                            setNotice("本地资料、历史、设置与密钥已删除");
+                          }
+                        })
+                      }
+                    >
+                      <Trash2 size={15} />
+                      删除全部本地数据
+                    </button>
+                  </section>
+                  <div className="privacy-note">
+                    <ShieldCheck size={17} />
+                    <p>
+                      本地 OCR 使用 Windows
+                      内置引擎。仅捕获你选择的屏幕或窗口；暂停与停止会释放音频设备。共享前请预览确认窗口排除是否生效，独占全屏与安全桌面受系统限制。后台运行仍是正常可见的系统进程。使用范围：面试准备、练习及明确允许
+                      AI 的测评。
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </main>
+          <footer className="task-footer" aria-label="任务状态与控制">
+            <div className="status-strip">
+              <span>
+                <i className={audioActive ? "live" : ""} />
+                音频：{audioState}
+              </span>
+              <span>
+                <i className={screenActive && !paused ? "live" : ""} />
+                屏幕：{paused && screenActive ? "已暂停" : screenState}
+              </span>
+              <span role="status">
+                <i className={busy ? "live" : ""} />
+                回答：{requestState}
+              </span>
+            </div>
+            <div className="task-actions">
+              <button
+                disabled={!busy}
+                onClick={() =>
+                  void run(async () => {
+                    requestId.current = "";
+                    await api("cancel");
+                    setBusy(false);
+                    setRequestState("已取消");
+                  })
+                }
+              >
+                取消回答
+              </button>
+              <button onClick={() => void run(togglePause)}>
+                {paused ? <Play size={14} /> : <Pause size={14} />}{" "}
+                {paused ? "恢复任务" : "暂停任务"}
+              </button>
+              <button className="stop" onClick={() => void run(stopAll)}>
+                <Square size={13} />
+                全部停止
+              </button>
+            </div>
+          </footer>
+        </div>
+      </div>
+      {sourceModal && (
+        <div className="modal-backdrop">
+          <section
+            className="modal sources-modal"
+            role="dialog"
+            aria-label="选择捕获来源"
+          >
+            <div className="modal-heading">
+              <div>
+                <h2>
+                  {sourceModal === "audio"
+                    ? "选择系统音频来源"
+                    : "选择屏幕或窗口"}
+                </h2>
+                <p>
+                  {sourceModal === "audio"
+                    ? "采集系统播放声音，麦克风另行选择。此操作不会保存屏幕视频。"
+                    : "浏览器练习建议选择所在屏幕，再框选题干、全部选项与图片，并避开计时器。"}
+                </p>
+              </div>
+              <button
+                title="关闭"
+                onClick={() => {
+                  ocrEpoch.current++;
+                  setSourceModal(null);
+                }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            {sourceSelecting && <p role="status">正在读取来源画面…</p>}
+            {error && (
+              <p className="error" role="alert">
+                {error} 请选择屏幕并框选题目区域，或重新选择可用窗口。
+              </p>
+            )}
+            <div className="sources-grid">
+              {sources
+                .filter(
+                  (s) => sourceModal !== "audio" || s.id.startsWith("screen:"),
+                )
+                .map((s) => (
+                  <button
+                    key={s.id}
+                    disabled={sourceSelecting}
+                    onClick={() => void run(() => chooseSource(s))}
+                  >
+                    {s.thumbnail.length > 100 ? (
+                      <img src={s.thumbnail} alt="捕获来源预览" />
+                    ) : (
+                      <span className="muted">
+                        窗口预览不可用，建议改选所在屏幕
+                      </span>
+                    )}
+                    <span>{s.name}</span>
+                  </button>
+                ))}
+            </div>
+            <p className="muted">选择前请确认画面中没有无关敏感信息。</p>
+          </section>
+        </div>
+      )}
+      {frame && source && !sourceModal && (
+        <CropModal
+          frame={frame}
+          crop={crop}
+          onClose={() => setFrame(undefined)}
+          onApply={(value) => {
+            ocrEpoch.current++;
+            stableScan.current.reset();
+            lastVisualFrame.current = "";
+            setScreenBusy(false);
+            clearTimeout(autoTimer.current);
+            stateRef.current.crop = value;
+            setCrop(value);
+            setScreenshot(undefined);
+            setImageAttachment(undefined);
+            setFrame(undefined);
+            setNotice(value ? "已设置题目选区" : "将识别完整来源");
+          }}
+        />
+      )}
+      {editor && (
+        <div className="modal-backdrop">
+          <section
+            className="modal editor-modal"
+            role="dialog"
+            aria-label="编辑个人资料"
+          >
+            <div className="modal-heading">
+              <h2>{editor.id ? "编辑资料" : "添加个人资料"}</h2>
+              <button title="关闭" onClick={() => setEditor(undefined)}>
+                <X size={18} />
+              </button>
+            </div>
+            <label>
+              资料标题
+              <input
+                aria-label="资料标题"
+                value={editor.title || ""}
+                onChange={(e) =>
+                  setEditor({ ...editor, title: e.target.value })
+                }
+              />
+            </label>
+            <label>
+              资料类别
+              <select
+                value={editor.kind || "技术笔记"}
+                onChange={(e) => setEditor({ ...editor, kind: e.target.value })}
+              >
+                {[
+                  "简历",
+                  "项目经历",
+                  "岗位 JD",
+                  "技术笔记",
+                  "准备答案",
+                  "简历 / 导入资料",
+                ].map((k) => (
+                  <option key={k}>{k}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              内容
+              <textarea
+                aria-label="资料内容"
+                placeholder="写下真实职责、技术方案、成果与可核对的事实…"
+                value={editor.content || ""}
+                onChange={(e) =>
+                  setEditor({
+                    ...editor,
+                    content: e.target.value,
+                    profile: refreshProfile(e.target.value, editor.profile),
+                  })
+                }
+              />
+            </label>
+            <ProfileEditor
+              content={editor.content || ""}
+              profile={editor.profile}
+              onChange={(profile) => setEditor({ ...editor, profile })}
+            />
+            <footer>
+              {editor.id && (
+                <button
+                  className="danger-text"
+                  onClick={() =>
+                    void run(async () => {
+                      await api("material-delete", editor.id);
+                      setEditor(undefined);
+                      await refresh();
+                    })
+                  }
+                >
+                  <Trash2 size={15} />
+                  删除资料
+                </button>
+              )}
+              <button className="primary" onClick={() => void run(saveEditor)}>
+                保存到本机
+                <Check size={15} />
+              </button>
+            </footer>
+          </section>
+        </div>
+      )}
+      {confirmClear && (
+        <div className="modal-backdrop">
+          <section
+            className="modal small-modal"
+            role="dialog"
+            aria-label="确认清空历史"
+          >
+            <h2>清空所有问答历史？</h2>
+            <p>本地缓存也会清除。资料库不受影响。</p>
+            <div className="button-row">
+              <button onClick={() => setConfirmClear(false)}>取消</button>
+              <button
+                className="danger-text"
+                onClick={() =>
+                  void run(async () => {
+                    await api("history-clear");
+                    setConfirmClear(false);
+                    await refresh();
+                    setNotice("历史与问答缓存已清空");
+                  })
+                }
+              >
+                确认清空
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+function CropModal({
+  frame,
+  crop,
+  onApply,
+  onClose,
+}: {
+  frame: Capture;
+  crop?: Crop;
+  onApply: (crop?: Crop) => void;
+  onClose: () => void;
+}) {
+  const [rect, setRect] = useState<Crop | undefined>(crop);
+  const start = useRef<{ x: number; y: number } | undefined>(undefined);
+  const surface = useRef<HTMLDivElement>(null);
+  const point = (e: React.PointerEvent) => {
+    const b = surface.current!.getBoundingClientRect();
+    return {
+      x: Math.max(
+        0,
+        Math.min(frame.width, ((e.clientX - b.left) / b.width) * frame.width),
+      ),
+      y: Math.max(
+        0,
+        Math.min(frame.height, ((e.clientY - b.top) / b.height) * frame.height),
+      ),
+    };
+  };
+  return (
+    <div className="modal-backdrop">
+      <section
+        className="modal crop-modal"
+        role="dialog"
+        aria-label="设置题目区域"
+      >
+        <div className="modal-heading">
+          <div>
+            <h2>框选题目区域</h2>
+            <p>在画面上拖动，尽量包含题干、全部选项和约束。</p>
+          </div>
+          <button title="关闭" onClick={onClose}>
+            <X size={18} />
+          </button>
+        </div>
+        <div
+          ref={surface}
+          className="crop-surface"
+          onPointerDown={(e) => {
+            start.current = point(e);
+            surface.current!.setPointerCapture(e.pointerId);
+            setRect(undefined);
+          }}
+          onPointerMove={(e) => {
+            if (!start.current) return;
+            const p = point(e),
+              s = start.current;
+            setRect({
+              x: Math.min(s.x, p.x),
+              y: Math.min(s.y, p.y),
+              width: Math.abs(s.x - p.x),
+              height: Math.abs(s.y - p.y),
+            });
+          }}
+          onPointerUp={() => {
+            start.current = undefined;
+          }}
+        >
+          <img src={frame.image} alt="题目截图" draggable={false} />
+          {rect && (
+            <div
+              className="crop-rect"
+              style={{
+                left: `${(rect.x / frame.width) * 100}%`,
+                top: `${(rect.y / frame.height) * 100}%`,
+                width: `${(rect.width / frame.width) * 100}%`,
+                height: `${(rect.height / frame.height) * 100}%`,
+              }}
+            />
+          )}
+        </div>
+        <footer>
+          <span className="muted">
+            {rect
+              ? `${Math.round(rect.width)} × ${Math.round(rect.height)} 像素`
+              : "尚未框选"}
+          </span>
+          <div className="button-row">
+            <button onClick={() => onApply()}>使用完整画面</button>
+            <button
+              className="primary"
+              disabled={!rect || rect.width < 5 || rect.height < 5}
+              onClick={() => onApply(rect)}
+            >
+              使用选区
+              <Check size={15} />
+            </button>
+          </div>
+        </footer>
+      </section>
+    </div>
+  );
+}

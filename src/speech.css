@@ -1,0 +1,17 @@
+.speech-partial {
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--accent);
+  margin: 4px 16px 10px;
+  flex-shrink: 0;
+  max-height: 55px;
+  overflow: auto;
+}
+.usage-view .speech-partial {
+  color: inherit;
+  opacity: 0.65;
+  margin: 0;
+  font-size: 11px;
+  max-height: 40px;
+  text-shadow: inherit;
+}
