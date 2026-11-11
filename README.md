@@ -1,20 +1,22 @@
 # Interview Copilot 个人桌面助手
 
-Windows 11 / Electron 45 / React / TypeScript。默认打开接近透明的单窗口，只显示「收录的问题」与「回答内容」。管理视图与使用视图共用同一个原生窗口。
+Interview Copilot 是面向 Windows 11 的桌面助手，用于面试准备和允许使用 AI 的练习。它可以接收手动输入、本地语音转录和屏幕 OCR 识别的题目，并通过配置的模型生成回答。工作台和悬浮视图共用一个窗口。
 
 ## 安装与使用
 
-从 [GitHub Release v0.2.8](https://github.com/Z-FLY-FADED/interview-copilot/releases/tag/v0.2.8) 下载并运行 `Interview-Copilot-Setup-0.2.8.exe`。升级前先退出正在运行的旧版。安装包适用于 Windows 11 x64，发布页提供 SHA-256 校验值。
+当前发布版本为 **v0.2.8**，适用于 **Windows 11 x64**。升级前先退出正在运行的旧版。安装包、说明文件和 SHA-256 清单见 [v0.2.8 发布页](https://github.com/Z-FLY-FADED/interview-copilot/releases/tag/v0.2.8)。
 
-在悬浮窗右上角点击「工作台」，或按 **Ctrl+Shift+O** 切换。可直接输入问题，也可在「问题来源」中选择音频转录或屏幕识别。核对题目后点击「生成回答」。底栏显示采集和问答状态，并提供取消、暂停和停止操作。
+1. 下载并运行 [Interview-Copilot-Setup-0.2.8.exe](https://github.com/Z-FLY-FADED/interview-copilot/releases/download/v0.2.8/Interview-Copilot-Setup-0.2.8.exe)。如需核对下载文件，在其所在目录执行 `Get-FileHash .\Interview-Copilot-Setup-0.2.8.exe -Algorithm SHA256`，将结果与 [校验清单](https://github.com/Z-FLY-FADED/interview-copilot/releases/download/v0.2.8/checksums-0.2.8.json) 中的安装包条目比较。
+2. 打开程序，点击悬浮窗右上角的「工作台」，或按 **Ctrl+Shift+O**。在「设置 → 模型与问答」连接本机 Codex CLI 或填写兼容 API 服务的配置。
+3. 回到「辅助工作台」，输入一道练习题并点击「生成回答」。手动问答验证通过后，可在「问题来源」选用屏幕 OCR 或音频转录。底栏可以暂停或停止采集和问答。
+
+安装、启动和屏幕 OCR 使用随包提供的运行时。本机 Codex 问答需要已登录的 Codex CLI，本地语音转录需要另行准备 Python 和 Whisper 模型。
 
 使用本机账号时，先安装官方 Codex CLI 并运行 `codex login`，用自己的 ChatGPT 账号完成登录。然后在「设置 → 模型与问答」点击「连接本机 Codex」。应用检测到本地 ChatGPT 登录后启用低推理、网页搜索和仅答案。之后启动语音或连续 OCR，就能对完整问题快答。安装包可以交给其他使用者，每人独立登录并使用自己账号的 Codex 用量。Codex 连接不需要在助手里填 API Key，原有 API 配置可通过「使用 API 问答」切回。附图在切换服务后需要重新确认。[Codex 登录指南](https://learn.chatgpt.com/docs/developer-commands#codex-login)
 
 在「设置 → 模型与问答」的 API Key 栏填写 OpenAI 官方密钥，再点击「连接并验证 GPT 搜索快答」。程序用固定问题验证网页搜索和引用，通过后加密保存密钥并切换到 GPT-5.4 Mini。快答使用低推理、较小的搜索上下文和流式仅答案，引用可在工作台或悬浮窗中点击查看。启动语音或连续识别后，完整问题会进入搜索快答。测试和后续搜索按 OpenAI API 计费。搜索请求使用当前问题和已确认的附图。[OpenAI Web Search](https://developers.openai.com/api/docs/guides/tools-web-search)
 
-0.2.4 增加真实 Edge 网页端到端测试：浏览器实际画面 → 原生屏幕捕获 → 框选题区 → 本地 OCR → 回答显示。浏览器场景优先选择所在屏幕并框题，避开计时器；当前本机 Edge 的单窗口预览不可用，不将这条单窗口路径标为通过。网页双列数字选项的 A 被中英 OCR 误读时，使用纯英文 OCR 在相同位置、相同数值上的实际证据修正标签；核对失败仍会等待人工处理。捕获超时会在来源选择框中提示并恢复选择按钮。详见 `docs/浏览器测试-0.2.4.md`。
-
-首次启动后，按 **Ctrl+Shift+O** 打开管理界面，在设置里填写模型服务的 **API URL 和 API Key**，点击「保存并连接」。程序会通过该服务的 `/models` 读取模型列表，选择可用文本模型。读取列表不会发送问答；它不证明模型已完成真实推理。没有列表接口时，可手动填写模型 ID，再打开 API 问答开关。问答用量按对应服务商规则计费，ChatGPT 订阅不会抵扣普通 API 账单。
+使用兼容 API 服务时，在「模型与问答」填写 **API URL 和 API Key**，点击「保存并连接」。程序通过 `/models` 读取模型列表，可用「测试当前模型」验证推理。没有列表接口时，可手动填写模型 ID，再打开 API 问答开关。问答用量按对应服务商规则计费。
 
 支持 OpenAI 兼容 Chat Completions 和 Responses 两种流式协议。自动模式下，OpenAI 官方地址使用 Responses，其他兼容地址使用 Chat Completions；可在设置中手动切换。兼容不同模型的前提是服务商提供对应协议，不包含所有厂商的私有原生协议。不会在失败时自动换服务、换密钥、换计费路径或重复提交推理请求。
 
@@ -50,7 +52,7 @@ API URL 可填写服务根地址、`/v1` 等完整前缀，或完整的 `/chat/c
 
 在「设置 → 悬浮与窗口」点击“启用无图标后台启动”，会保存后台启动、隐藏任务栏与托盘图标、关闭窗口后继续后台的偏好。下次打开时不弹窗、不创建托盘；普通重复打开也保持后台。按 **Ctrl+Shift+Space** 显示/隐藏界面，按 **Ctrl+Shift+Q** 完全退出。快捷键冲突时会显示恢复入口；全新数据目录默认保留可见窗口。
 
-也可显式运行 `Interview Copilot.exe --show` 找回界面。隐藏图标不隐藏正常 Windows 进程，也不自动启动采集或付费问答。本机交付时已启用这组偏好，升级继承本地配置。
+也可运行 `Interview Copilot.exe --show` 找回界面。升级会读取已有的本地偏好。
 
 [GitHub 核查记录](docs/GitHub窗口行为核查-2026-10-30.md)说明参考项目采用的窗口策略及限制，不把项目宣传当成“不可检测”证据。
 
@@ -64,9 +66,7 @@ API URL 可填写服务根地址、`/v1` 等完整前缀，或完整的 `/chat/c
 
 ## 本地语音安装
 
-项目中的本地转录采用 faster-whisper，CPU int8，无需额外 OpenAI 转录额度。开发本机已准备 `.venv/Scripts/python.exe` 和 `models/whisper-base`，可直接在设置中选择这两个路径。
-
-在其他电脑使用时，先安装 Python 3.13，再在本项目目录运行：
+本地转录使用 faster-whisper，在 CPU 上运行。先安装 Python 3.13，再从发布页下载源码压缩包并解压，在源码目录运行：
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\native\setup-speech.ps1
@@ -111,11 +111,9 @@ npm run pack
 
 ## 验证与故障排查
 
-0.2.8 在同一台 Windows 11 电脑上以空白配置模拟新机，安装、首次启动和设置重启保留均通过。Edge 单窗口使用本地模拟题和模拟服务完成了 7 项回归。屏幕框选两轮均通过文字题识别与换题，但图题分别出现额外文本请求和授权附图后识别停止。测试截图及应用配置保存在本地。
+v0.2.8 发布前通过了 53 项单元测试、类型检查和构建。在同一台 Windows 11 电脑上以空白配置模拟新机，安装、首次启动、重启后保留设置和 125% 缩放下的工作台均通过。Edge 单窗口捕获使用本地模拟题和模拟问答接口通过了 7 项回归。[v0.2.8 发布说明](https://github.com/Z-FLY-FADED/interview-copilot/releases/tag/v0.2.8)
 
-0.2.7 的包内回归见 `output/qa-v027/packaged-workflow-results.json`。空白应用配置下的本机 Codex 登录检测见 `output/qa-v027/local-codex-login.json`。安装包和免安装版本的 SHA-256 校验值见 `release/checksums-0.2.7.json`。
-
-0.2.5 的包内流程记录见 `output/qa-v025/packaged-workflow-results.json`。真实 Edge 单窗口配合本地模拟接口的 7 项回归见 `output/qa-v025/edge-window/local/results.json`。桌面启动与校验文件分别是 `output/qa-v025/final-native-launch.json` 和 `release/checksums-0.2.5.json`。0.2.4 的浏览器实测与真实服务调用记录保存在 `docs/浏览器测试-0.2.4.md`、`output/qa-v024/` 和 `output/qa-browser-2026-11-02/live/`。0.2.3 的完整回归见 `docs/验收报告-0.2.3.md`。
+屏幕框选的两轮测试均通过文字题识别与换题。图题首轮多发了一次纯文本模拟请求，复测时授权附图后连续识别停止。遇到这种情况，可以选择 Edge 窗口，或用「截取图片预览」核对后手动附图。早期版本记录见 [v0.2.4 浏览器测试](docs/浏览器测试-0.2.4.md) 和 [v0.2.3 验收报告](docs/验收报告-0.2.3.md)。
 
 模型列表失败时检查 URL 前缀、Key、服务端权限及服务商是否提供 `/models`，可手动填写模型 ID。404 / 不支持能力错误时选择正确协议，不应反复提交；401 检查凭证；429 检查服务商余额与配额。API 网络使用系统网络设置，错误信息会显示实际 HTTP 状态和可用的请求 ID。
 
@@ -123,12 +121,10 @@ npm run pack
 
 窗口看不清时，按 Ctrl+Shift+O 打开管理页，修改背景填充或黑白文字。鼠标无法操作悬浮窗时，按 Ctrl+Shift+I 关闭穿透，或 Ctrl+Shift+S 停止任务恢复操作。快捷键冲突应关闭占用程序后重启，或修改显示/隐藏快捷键。
 
-## 官方授权核实与设计参考
-
-最初提示词要求核实 ChatGPT 订阅授权。2026-10-29 已阅读 [SIWC](https://developers.openai.com/siwc)、[快速入门](https://developers.openai.com/siwc/quickstart)、[订阅额度概览](https://developers.openai.com/siwc/token-sharing-open-source)、[授权流程](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)、[错误恢复](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery)。私人客户端资格不能由 Plus/Pro 订阅推定。用户随后明确选择 API，因此本版本实现 API，不包含未经资格验证的 OAuth 登录。
+## 设计参考
 
 透明窗口研究参考 [COVAS-Labs/electron-overlay](https://github.com/COVAS-Labs/electron-overlay)、[Electron 官方窗口交互](https://github.com/electron/electron/blob/main/docs/tutorial/custom-window-interactions.md)，并查看了已归档的 [electron-transparency-mouse-fix](https://github.com/toonvanvr/electron-transparency-mouse-fix) 的平台限制。本项目使用 Electron 自带透明窗口与鼠标穿透 API，没有复制这些项目的代码。
 
 模型协议与本地模块参考 [OpenAI 流式接口](https://developers.openai.com/api/docs/guides/streaming-responses)、[DeepSeek 兼容接口](https://api-docs.deepseek.com/)、[faster-whisper](https://github.com/SYSTRAN/faster-whisper)、[Tesseract.js](https://github.com/naptha/tesseract.js)。
 
-图片协议参考 [OpenAI Images and vision](https://developers.openai.com/api/docs/guides/images-vision)。当前验收与未验证项见 `docs/验收报告.md`，0.2.2 无图标启动证据在 `output/qa-v022/`，既有功能证据在 `output/qa-v021/` 和 `output/qa-v02/`。
+图片协议参考 [OpenAI Images and vision](https://developers.openai.com/api/docs/guides/images-vision)。早期验收记录见 [验收报告](docs/验收报告.md)。
