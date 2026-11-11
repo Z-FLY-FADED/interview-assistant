@@ -1,5 +1,7 @@
 # Interview Copilot 个人桌面助手
 
+**简体中文** · [English](README.en.md)
+
 Interview Copilot 是面向 Windows 11 的桌面助手，用于面试准备和允许使用 AI 的练习。它可以接收手动输入、本地语音转录和屏幕 OCR 识别的题目，并通过配置的模型生成回答。工作台和悬浮视图共用一个窗口。
 
 ## 安装与使用
