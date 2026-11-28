@@ -1,7 +1,8 @@
 .capture-attachment {
-  padding: 12px 15px;
-  border-top: 1px solid #303743;
-  background: var(--canvas);
+  padding: 11px 15px;
+  background: var(--field);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--panel-radius) var(--panel-radius);
 }
 .capture-attachment img {
   display: block;
@@ -9,14 +10,11 @@
   max-height: 130px;
   object-fit: contain;
   margin-top: 10px;
-  border: 1px solid #3c4655;
-  border-radius: 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 .capture-attachment p {
-  font-size: 11px;
+  font-size: 12px;
   margin: 9px 0 0;
-  line-height: 1.7;
-}
-.capture-attachment button {
-  font-size: 11px;
+  line-height: 1.6;
 }

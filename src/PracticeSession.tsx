@@ -14,7 +14,7 @@ export function PracticeSession({ questions, onSelect, onCopy, onClear }: {
       <div><h2>本次识别记录</h2><span className="tag">{questions.length} 题</span></div>
       <div className="button-row">
         <button disabled={!questions.length} onClick={onCopy}>复制本次记录</button>
-        <button disabled={!questions.length} onClick={onClear}>开始新一轮</button>
+        <button disabled={!questions.length} onClick={onClear}>清空本轮记录</button>
       </div>
     </div>
     <p className="muted">仅保留在当前窗口内存中；点击题目只恢复文字，不自动调用 API。完成的问答是否留存由历史记录设置决定。</p>

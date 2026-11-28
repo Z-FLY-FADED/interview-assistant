@@ -6,6 +6,7 @@ import { CitedAnswer } from "./CitedAnswer";
 import { ProfileEditor } from "./ProfileEditor";
 import { refreshProfile } from "../shared/profile";
 import { ConnectionPanel } from "./ConnectionPanel";
+import { Dialog } from "./Dialog";
 import { UsageView } from "./UsageView";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -14,20 +15,24 @@ import {
   BookOpen,
   Check,
   ChevronRight,
-  CircleHelp,
-  Clipboard,
+  CircleAlert,
+  Copy,
   FileText,
   History,
   KeyRound,
   Layers,
+  LoaderCircle,
   Maximize2,
+  MessageSquareText,
   Mic,
   Minus,
   Monitor,
+  PanelTop,
   Pause,
   Pin,
   Play,
   Plus,
+  RefreshCw,
   ScanLine,
   Settings2,
   ShieldCheck,
@@ -65,7 +70,7 @@ const styles: AnswerStyle[] = [
   "答案加解析",
 ];
 const pages = [
-  { id: "workspace", label: "辅助工作台", icon: Layers, description: "收录问题、生成回答，查看本次任务状态。" },
+  { id: "workspace", label: "辅助工作台", icon: Layers, description: "输入面试问题，或从音频和屏幕收录。" },
   { id: "library", label: "个人资料库", icon: BookOpen, description: "导入简历、项目经历和岗位要求，供回答时检索。" },
   { id: "history", label: "历史记录", icon: History, description: "查看已完成的问答，最多保留 200 条。" },
   { id: "settings", label: "设置", icon: Settings2, description: "管理模型、语音、窗口和本地数据。" },
@@ -78,6 +83,7 @@ const settingsSections = [
 ] as const;
 type SettingsSection = (typeof settingsSections)[number]["id"];
 type ActiveAudio = { kind: "microphone" | "system"; sourceId: string };
+type PracticeStatus = "idle" | "active" | "ended";
 export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [page, setPage] = useState<Page>("workspace");
@@ -109,6 +115,7 @@ export function App() {
   const [sourceModal, setSourceModal] = useState<"ocr" | "audio" | null>(null);
   const [sourceSelecting, setSourceSelecting] = useState(false);
   const [source, setSource] = useState<Source>();
+  const [captureConfirmed, setCaptureConfirmed] = useState(false);
   const [frame, setFrame] = useState<Capture>();
   const [crop, setCrop] = useState<Crop>();
   const [screenshot, setScreenshot] = useState<Capture>();
@@ -116,6 +123,8 @@ export function App() {
   const [screenActive, setScreenActive] = useState(false);
   const [screenBusy, setScreenBusy] = useState(false);
   const [screenState, setScreenState] = useState("未采集");
+  const [practiceStatus, setPracticeStatus] = useState<PracticeStatus>("idle");
+  const [stopping, setStopping] = useState(false);
   const [practiceQuestions, setPracticeQuestions] = useState<PracticeQuestion[]>([]);
   const practiceRef = useRef<PracticeQuestion[]>([]);
   const stableScan = useRef(new StablePracticeScan());
@@ -127,6 +136,7 @@ export function App() {
   const [shortcut, setShortcut] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
   const audio = useRef(new AudioCapture());
+  const stopPending = useRef<Promise<void> | undefined>(undefined);
   const audioEpoch = useRef(0);
   const ocrEpoch = useRef(0);
   const requestId = useRef("");
@@ -255,7 +265,7 @@ export function App() {
   const ask = useCallback(
     async (text?: string, force = false, automaticImage?: Capture) => {
       const current = stateRef.current;
-      if (current.paused || current.busy) return;
+      if (stopPending.current || current.paused || current.busy) return;
       const value = (text ?? current.question).trim();
       if (!value) return;
       setBusy(true);
@@ -357,6 +367,7 @@ export function App() {
     setNotice("已在本地提取题型并检索相关资料");
   }
   async function startAudio(kind: "microphone" | "system", sourceId = "") {
+    if (stopPending.current) return;
     if (stateRef.current.paused) throw new Error("请先恢复任务");
     const epoch = ++audioEpoch.current;
     setAudioState("初始化本地模型…");
@@ -453,6 +464,7 @@ export function App() {
   }
   function resetLocalTasks() {
     if (stateRef.current.busy) markPractice(stateRef.current.question, {status:"review"});
+    setPracticeStatus((status) => (status === "active" ? "ended" : status));
     audioEpoch.current++;
     setPartialSpeech(undefined);
     ocrEpoch.current++;
@@ -479,20 +491,57 @@ export function App() {
     stateRef.current.paused = false;
     stateRef.current.imageAttachment = undefined;
   }
-  async function stopAll() {
+  function stopAll() {
+    if (stopPending.current) return stopPending.current;
+    setStopping(true);
     resetLocalTasks();
-    await audio.current.stop();
-    await api("stop");
-    if (restoreAutoDetect.current !== undefined) {
-      const previous = restoreAutoDetect.current;
-      restoreAutoDetect.current = undefined;
-      await patch({autoDetect:previous});
+    stopPending.current = Promise.all([audio.current.stop(), api("stop")])
+      .then(async () => {
+        const previous = restoreAutoDetect.current;
+        if (previous !== undefined) {
+          restoreAutoDetect.current = undefined;
+          await patch({ autoDetect: previous });
+        }
+      })
+      .finally(() => {
+        stopPending.current = undefined;
+        setStopping(false);
+      });
+    return stopPending.current;
+  }
+  function resetScreenScan() {
+    ocrEpoch.current++;
+    stableScan.current.reset();
+    clearTimeout(autoTimer.current);
+    setScreenBusy(false);
+  }
+  function setContinuousRecognition(enabled: boolean) {
+    resetScreenScan();
+    setScreenActive(enabled);
+    setScreenState(enabled ? "准备连续识别…" : "连续识别已停止");
+  }
+  function startPractice() {
+    if (stopPending.current || paused || practiceStatus === "active" || screenActive || busy) {
+      return;
     }
+    setError("");
+    setPracticeStatus("active");
+    if (source && captureConfirmed) setContinuousRecognition(true);
+  }
+  async function endPractice() {
+    await stopAll();
+    setPracticeStatus("ended");
+  }
+  async function switchMode(mode: Settings["mode"]) {
+    if (mode === stateRef.current.snapshot?.settings.mode) return;
+    if (mode === "interview" && practiceStatus === "active") await stopAll();
+    await patch({ mode });
   }
   async function togglePause() {
+    if (stopPending.current) return;
     if (!paused) {
       resumedAudio.current = audioActive;
-      audioEpoch.current++;
+      const epoch = ++audioEpoch.current;
       setPartialSpeech(undefined);
       ocrEpoch.current++;
       requestId.current = "";
@@ -500,6 +549,7 @@ export function App() {
       stableScan.current.reset();
       lastDetected.current = "";
       await audio.current.stop();
+      if (epoch !== audioEpoch.current) return;
       setAudioActive(undefined);
       setAudioState("已暂停");
       setScreenBusy(false);
@@ -508,7 +558,9 @@ export function App() {
       setRequestState("已暂停");
       await api("pause", true);
     } else {
+      const epoch = audioEpoch.current;
       await api("pause", false);
+      if (epoch !== audioEpoch.current) return;
       setPaused(false);
       stateRef.current.paused = false;
       setAudioState("未采集");
@@ -538,6 +590,7 @@ export function App() {
     [refresh, ask, run, paused, audioActive],
   );
   async function openSources(kind: "ocr" | "audio") {
+    if (stopPending.current) return;
     if (kind === "ocr") {
       ocrEpoch.current++;
       clearTimeout(autoTimer.current);
@@ -545,7 +598,11 @@ export function App() {
       setScreenBusy(false);
       setScreenState("请选择捕获来源");
     }
-    setSources(await api<Source[]>("sources"));
+    const epoch = kind === "ocr" ? ocrEpoch : audioEpoch;
+    const before = epoch.current;
+    const available = await api<Source[]>("sources");
+    if (before !== epoch.current) return;
+    setSources(available);
     setSourceModal(kind);
   }
   async function chooseSource(item: Source) {
@@ -565,6 +622,7 @@ export function App() {
       const selectedFrame = await api<Capture>("capture", { id: item.id });
       if (epoch !== ocrEpoch.current) return;
       setSource(item);
+      setCaptureConfirmed(false);
       stateRef.current.source = item;
       stateRef.current.crop = undefined;
       stateRef.current.imageAttachment = undefined;
@@ -594,9 +652,9 @@ export function App() {
     }
   }
   async function performOCR(continuous = false) {
+    if (stopPending.current || stateRef.current.paused) return;
     const { source, crop } = stateRef.current;
     if (!source) throw new Error("请先选择屏幕或窗口");
-    if (stateRef.current.paused) return;
     const epoch = ocrEpoch.current;
     const attachImage = autoVisionRef.current;
     setScreenBusy(true);
@@ -613,6 +671,7 @@ export function App() {
       const scan = practice ? parsePracticeScan(result.text) : {completed:false,questions:result.text.trim() ? [{text:result.text}] : []};
       if (scan.completed) {
         await stopAll();
+        setPracticeStatus("ended");
         setScreenState("页面显示已结束 · 已停止采集");
         setNotice("已停止采集和请求；没有执行网页提交操作");
         return;
@@ -722,6 +781,42 @@ export function App() {
   const settings = snapshot.settings;
   const compact = settings.compact;
   const modelReady = canAsk(settings);
+  const practiceActive = practiceStatus === "active";
+  const practiceWorking = practiceActive || screenActive || busy;
+  const practiceLabel = stopping
+    ? "正在结束…"
+    : practiceWorking
+      ? (paused ? "已暂停" : "答题中")
+      : (practiceStatus === "ended" ? "已结束" : "未开始");
+  const practiceControls = settings.mode === "practice" && (
+    <div className="practice-controls" role="group" aria-label="答题控制">
+      <button
+        className="primary"
+        type="button"
+        disabled={practiceWorking || paused || stopping}
+        title={
+          captureConfirmed ? "开始连续识别已确认的区域" : "开始后可输入题目或选择屏幕"
+        }
+        onClick={startPractice}
+      >
+        <Play size={14} aria-hidden="true" />
+        开始答题
+      </button>
+      <button
+        className="danger-text"
+        type="button"
+        disabled={stopping || (!practiceWorking && !screenBusy && !audioActive)}
+        title="停止采集与回答，保留本轮记录"
+        onClick={() => void run(endPractice)}
+      >
+        <Square size={12} aria-hidden="true" />
+        结束答题
+      </button>
+      <span className={`practice-status${practiceWorking && !paused ? " live" : ""}`} role="status">
+        {practiceLabel}
+      </span>
+    </div>
+  );
   const backendLabel = settings.answerBackend === "codex"
     ? "本机 Codex"
     : settings.gptSearchFast
@@ -730,6 +825,10 @@ export function App() {
   const showSettings = (section: SettingsSection) => {
     setSettingsSection(section);
     setPage("settings");
+  };
+  const dismissSources = () => {
+    ocrEpoch.current++;
+    setSourceModal(null);
   };
   const currentPage = pages.find((item) => item.id === page);
   if (settings.overlay)
@@ -742,6 +841,7 @@ export function App() {
         onQuestion={text => changeQuestion(text, false, true)}
         onAnswer={setAnswer}
         onAsk={() => void ask()}
+        practiceControls={practiceControls}
         partialText={partialSpeech?.text}
         status={
           (imageAttachment ? "附图已确认 · " : "") +
@@ -770,16 +870,16 @@ export function App() {
     <div className={`app ${compact ? "compact" : ""}`}>
       <header className="titlebar">
         <div className="brand">
-          <span className="brand-mark">
+          <span className="brand-mark" aria-hidden="true">
             <AudioLines size={18} />
           </span>
           <b>Interview Copilot</b>
-          <span className="version">个人版 / {snapshot.version}</span>
+          <span className="version">v{snapshot.version}</span>
         </div>
         <div className="window-actions">
           <button
             title={settings.alwaysOnTop ? "取消置顶" : "窗口置顶"}
-            className={settings.alwaysOnTop ? "tint" : ""}
+            aria-pressed={settings.alwaysOnTop}
             onClick={() =>
               void run(() => patch({ alwaysOnTop: !settings.alwaysOnTop }))
             }
@@ -788,6 +888,7 @@ export function App() {
           </button>
           <button
             title={compact ? "展开窗口" : "紧凑模式"}
+            aria-pressed={compact}
             onClick={() => void run(() => patch({ compact: !compact }))}
           >
             <Layers size={14} />
@@ -812,7 +913,6 @@ export function App() {
       </header>
       <div className="shell">
         <aside className="sidebar">
-          <div className="workspace-label">面试助手</div>
           <nav aria-label="主导航">
             {pages.map(({ id, label, icon: Icon }) => (
               <button
@@ -825,18 +925,15 @@ export function App() {
               >
                 <Icon size={18} />
                 <span>{label}</span>
-                {id === "library" && <small>{snapshot.materials.length}</small>}
+                {id === "library" && snapshot.materials.length > 0 && (
+                  <small>{snapshot.materials.length}</small>
+                )}
               </button>
             ))}
           </nav>
-          <div className="sidebar-bottom">
-            <div className="local-card">
-              <ShieldCheck size={19} />
-              <div>
-                <b>资料存于本机</b>
-                <p>仅按需发送相关文字</p>
-              </div>
-            </div>
+          <div className="local-card">
+            <ShieldCheck size={17} aria-hidden="true" />
+            <span>资料存于本机</span>
           </div>
         </aside>
         <div className="main-column">
@@ -856,24 +953,18 @@ export function App() {
                   title="Ctrl+Shift+O"
                   onClick={() => void run(() => patch({ overlay: true }))}
                 >
-                  <Layers size={15} />
+                  <PanelTop size={16} />
                   近透明悬浮
                 </button>
               )}
             </div>
             {error && !sourceModal && (
               <div className="error" role="alert">
-                <CircleHelp size={16} />
+                <CircleAlert size={16} aria-hidden="true" />
                 <span>{error}</span>
                 <button title="关闭提示" onClick={() => setError("")}>
                   <X size={14} />
                 </button>
-              </div>
-            )}
-            {notice && (
-              <div className="toast" role="status">
-                <Check size={15} />
-                {notice}
               </div>
             )}
             {page === "workspace" && (
@@ -887,9 +978,8 @@ export function App() {
                     <button
                       className={settings.mode === "interview" ? "active" : ""}
                       aria-pressed={settings.mode === "interview"}
-                      onClick={() =>
-                        void run(() => patch({ mode: "interview" }))
-                      }
+                      disabled={stopping}
+                      onClick={() => void run(() => switchMode("interview"))}
                     >
                       <Mic size={16} />
                       面试模式
@@ -897,9 +987,8 @@ export function App() {
                     <button
                       className={settings.mode === "practice" ? "active" : ""}
                       aria-pressed={settings.mode === "practice"}
-                      onClick={() =>
-                        void run(() => patch({ mode: "practice" }))
-                      }
+                      disabled={stopping}
+                      onClick={() => void run(() => switchMode("practice"))}
                     >
                       <ScanLine size={16} />
                       线上测试
@@ -915,7 +1004,7 @@ export function App() {
                     title={modelReady ? backendLabel : "打开模型与问答设置"}
                     onClick={() => showSettings("connection")}
                   >
-                    <KeyRound size={14} />
+                    <span className="model-dot" aria-hidden="true" />
                     <span>
                       {modelReady ? (
                         backendLabel
@@ -928,18 +1017,16 @@ export function App() {
                     </span>
                     <ChevronRight size={14} />
                   </button>
+                  {practiceControls}
                 </div>
                 <section
                   className="panel source-panel"
                   aria-labelledby="source-heading"
                 >
                   <div className="source-header">
-                    <div>
-                      <h2 id="source-heading">问题来源</h2>
-                      <p>直接输入文字，或从音频、屏幕收录。</p>
-                    </div>
+                    <h2 id="source-heading">问题来源</h2>
                     <button
-                      className="auto-answer-status"
+                      className={`auto-answer-status${settings.autoDetect ? " enabled" : ""}`}
                       onClick={() => showSettings("connection")}
                     >
                       自动回答{settings.autoDetect ? "已开启" : "已关闭"}
@@ -957,8 +1044,36 @@ export function App() {
                       </h3>
                       <div className="source-actions">
                         <button
+                          disabled={paused || stopping || audioState.includes("初始化")}
+                          className={audioActive ? "recording" : ""}
+                          onClick={() =>
+                            void run(() =>
+                              audioActive
+                                ? stopAudio()
+                                : startAudio("microphone"),
+                            )
+                          }
+                        >
+                          <Mic size={15} />
+                          {audioActive ? "停止音频" : "麦克风"}
+                        </button>
+                        <button
                           disabled={
                             paused ||
+                            stopping ||
+                            Boolean(audioActive) ||
+                            audioState.includes("初始化")
+                          }
+                          onClick={() => void run(() => openSources("audio"))}
+                        >
+                          <AudioLines size={15} />
+                          系统音频
+                        </button>
+                        <button
+                          className="quick-answer"
+                          disabled={
+                            paused ||
+                            stopping ||
                             Boolean(audioActive) ||
                             audioState.includes("初始化") ||
                             !modelReady
@@ -991,32 +1106,8 @@ export function App() {
                             })
                           }
                         >
+                          <Sparkles size={14} />
                           语音快答（麦克风）
-                        </button>
-                        <button
-                          disabled={paused || audioState.includes("初始化")}
-                          className={audioActive ? "recording" : ""}
-                          onClick={() =>
-                            void run(() =>
-                              audioActive
-                                ? stopAudio()
-                                : startAudio("microphone"),
-                            )
-                          }
-                        >
-                          <Mic size={15} />
-                          {audioActive ? "停止音频" : "麦克风"}
-                        </button>
-                        <button
-                          disabled={
-                            paused ||
-                            Boolean(audioActive) ||
-                            audioState.includes("初始化")
-                          }
-                          onClick={() => void run(() => openSources("audio"))}
-                        >
-                          <AudioLines size={15} />
-                          系统音频
                         </button>
                       </div>
                       {audioActive && (
@@ -1038,7 +1129,7 @@ export function App() {
                       )}
                     </div>
                     <div
-                      className="source-group screen-source"
+                      className="source-group"
                       role="group"
                       aria-labelledby="screen-heading"
                     >
@@ -1047,7 +1138,7 @@ export function App() {
                       </h3>
                       <div className="source-actions">
                         <button
-                          disabled={paused}
+                          disabled={paused || stopping}
                           onClick={() => void run(() => openSources("ocr"))}
                         >
                           <Monitor size={15} />
@@ -1064,14 +1155,14 @@ export function App() {
                       </b>
                       <div className="button-row">
                         <button
-                          disabled={paused || screenBusy}
+                          disabled={paused || stopping || screenBusy}
                           onClick={() => void run(() => performOCR())}
                         >
                           <ScanLine size={14} />
                           {screenBusy ? "识别中…" : "手动 OCR"}
                         </button>
                         <button
-                          disabled={paused || screenBusy}
+                          disabled={paused || stopping || screenBusy}
                           onClick={() =>
                             void run(async () => {
                               setFrame(
@@ -1088,16 +1179,8 @@ export function App() {
                           <input
                             type="checkbox"
                             checked={screenActive}
-                            disabled={paused}
-                            onChange={(e) => {
-                              ocrEpoch.current++;
-                              stableScan.current.reset();
-                              clearTimeout(autoTimer.current);
-                              setScreenBusy(false);
-                              setScreenActive(e.target.checked);
-                              if (!e.target.checked)
-                                setScreenState("连续识别已停止");
-                            }}
+                            disabled={paused || stopping}
+                            onChange={(e) => setContinuousRecognition(e.target.checked)}
                           />
                           连续识别
                         </label>
@@ -1131,7 +1214,7 @@ export function App() {
                       screenshot={screenshot}
                       attached={imageAttachment}
                       enabled={imageAvailable}
-                      disabled={paused || screenBusy || busy}
+                      disabled={paused || stopping || screenBusy || busy}
                       onCapture={() => void run(capturePreview)}
                       onAttach={() => {
                         if (screenshot) {
@@ -1148,7 +1231,9 @@ export function App() {
                 <div className="work-grid">
                   <section className="panel input-panel">
                     <div className="panel-heading">
-                      <FileText size={16} />
+                      <span className="pane-icon" aria-hidden="true">
+                        <FileText size={16} />
+                      </span>
                       <h2>
                         {settings.mode === "interview"
                           ? "当前问题"
@@ -1167,6 +1252,22 @@ export function App() {
                       onChange={(e) =>
                         changeQuestion(e.target.value, false, true)
                       }
+                      onKeyDown={(event) => {
+                        if (
+                          event.key !== "Enter" ||
+                          !event.ctrlKey ||
+                          event.shiftKey ||
+                          event.altKey ||
+                          event.metaKey ||
+                          event.nativeEvent.isComposing
+                        ) {
+                          return;
+                        }
+                        event.preventDefault();
+                        if (!event.repeat && !busy && !paused && question.trim()) {
+                          void ask();
+                        }
+                      }}
                     />
                     {partialSpeech?.text && (
                       <p className="speech-partial" role="status">
@@ -1215,17 +1316,25 @@ export function App() {
                       </label>
                       <button
                         className="primary"
-                        disabled={busy || paused || !question.trim()}
+                        title="在问题输入框按 Ctrl+Enter 提交"
+                        aria-keyshortcuts="Control+Enter"
+                        disabled={busy || paused || stopping || !question.trim()}
                         onClick={() => void ask()}
                       >
-                        <Sparkles size={16} />
+                        {busy ? (
+                          <LoaderCircle className="spinner" size={16} />
+                        ) : (
+                          <Sparkles size={16} />
+                        )}
                         {busy ? "生成中…" : "生成回答"}
                       </button>
                     </div>
                   </section>
                   <section className="panel answer-panel">
                     <div className="panel-heading">
-                      <Clipboard size={16} />
+                      <span className="pane-icon" aria-hidden="true">
+                        <MessageSquareText size={16} />
+                      </span>
                       <h2>回答内容</h2>
                       {analysis && <span className="tag">{analysis.type}</span>}
                       <button
@@ -1238,6 +1347,7 @@ export function App() {
                           })
                         }
                       >
+                        <Copy size={14} />
                         复制回答
                       </button>
                     </div>
@@ -1256,12 +1366,18 @@ export function App() {
                       />
                     ) : (
                       <div className="empty-answer">
-                        <FileText size={24} />
+                        <span className="empty-answer-icon" aria-hidden="true">
+                          {busy ? (
+                            <LoaderCircle className="spinner" size={22} />
+                          ) : (
+                            <MessageSquareText size={22} />
+                          )}
+                        </span>
                         <h3>{busy ? requestState : "暂无回答"}</h3>
                         <p>
                           {busy
-                            ? "生成的内容会显示在这里。"
-                            : "核对问题后，点击「生成回答」。"}
+                            ? "内容将随生成进度显示。"
+                            : "提交问题后，回答会显示在这里。"}
                         </p>
                       </div>
                     )}
@@ -1275,10 +1391,11 @@ export function App() {
                             : "按需引用本地资料"}
                       </span>
                       <button
-                        disabled={!question.trim() || busy || paused}
+                        disabled={!question.trim() || busy || paused || stopping}
                         title="重新生成会消耗当前服务的用量"
                         onClick={() => void ask(undefined, true)}
                       >
+                        <RefreshCw size={13} />
                         重新生成
                       </button>
                     </div>
@@ -1305,6 +1422,7 @@ export function App() {
                         await stopAll();
                         changeQuestion("");
                         updatePractice([]);
+                        setPracticeStatus("idle");
                       })
                     }
                   />
@@ -1417,7 +1535,7 @@ export function App() {
                         <FileText size={22} />
                         <span className="tag">{m.kind}</span>
                       </div>
-                      <h3>{m.title}</h3>
+                      <h3 title={m.title}>{m.title}</h3>
                       <p>{m.content.slice(0, 150)}</p>
                       <footer>
                         <small>
@@ -1432,10 +1550,12 @@ export function App() {
                   ))}
                 </div>
                 {!snapshot.materials.length && (
-                  <div className="empty-page">
-                    <BookOpen size={42} />
+                  <div className="panel empty-page">
+                    <span className="empty-page-icon" aria-hidden="true">
+                      <BookOpen size={26} />
+                    </span>
                     <h2>暂无个人资料</h2>
-                    <p>可导入现有文件，也可手动添加项目经历。</p>
+                    <p>添加简历、项目经历或岗位要求，回答时可检索相关片段。</p>
                     <button
                       onClick={() =>
                         setEditor({ title: "", kind: "简历", content: "" })
@@ -1489,8 +1609,10 @@ export function App() {
                   </article>
                 ))}
                 {!snapshot.history.length && (
-                  <div className="empty-page">
-                    <History size={42} />
+                  <div className="panel empty-page">
+                    <span className="empty-page-icon" aria-hidden="true">
+                      <History size={26} />
+                    </span>
                     <h2>暂无历史记录</h2>
                     <p>
                       {settings.saveHistory
@@ -1937,19 +2059,31 @@ export function App() {
               </div>
             )}
           </main>
+          {notice && (
+            <div className="toast" role="status">
+              <Check size={16} aria-hidden="true" />
+              <span>{notice}</span>
+            </div>
+          )}
           <footer className="task-footer" aria-label="任务状态与控制">
             <div className="status-strip">
               <span>
-                <i className={audioActive ? "live" : ""} />
-                音频：{audioState}
+                <i className={audioActive ? "live" : ""} aria-hidden="true" />
+                <b>音频：</b>
+                {audioState}
               </span>
               <span>
-                <i className={screenActive && !paused ? "live" : ""} />
-                屏幕：{paused && screenActive ? "已暂停" : screenState}
+                <i
+                  className={screenActive && !paused ? "live" : ""}
+                  aria-hidden="true"
+                />
+                <b>屏幕：</b>
+                {paused && screenActive ? "已暂停" : screenState}
               </span>
               <span role="status">
-                <i className={busy ? "live" : ""} />
-                回答：{requestState}
+                <i className={busy ? "live" : ""} aria-hidden="true" />
+                <b>回答：</b>
+                {requestState}
               </span>
             </div>
             <div className="task-actions">
@@ -1966,11 +2100,11 @@ export function App() {
               >
                 取消回答
               </button>
-              <button onClick={() => void run(togglePause)}>
+              <button disabled={stopping} onClick={() => void run(togglePause)}>
                 {paused ? <Play size={14} /> : <Pause size={14} />}{" "}
                 {paused ? "恢复任务" : "暂停任务"}
               </button>
-              <button className="stop" onClick={() => void run(stopAll)}>
+              <button className="stop" disabled={stopping} onClick={() => void run(stopAll)}>
                 <Square size={13} />
                 全部停止
               </button>
@@ -1979,66 +2113,58 @@ export function App() {
         </div>
       </div>
       {sourceModal && (
-        <div className="modal-backdrop">
-          <section
-            className="modal sources-modal"
-            role="dialog"
-            aria-label="选择捕获来源"
-          >
-            <div className="modal-heading">
-              <div>
-                <h2>
-                  {sourceModal === "audio"
-                    ? "选择系统音频来源"
-                    : "选择屏幕或窗口"}
-                </h2>
-                <p>
-                  {sourceModal === "audio"
-                    ? "采集系统播放声音，麦克风另行选择。此操作不会保存屏幕视频。"
-                    : "浏览器练习建议选择所在屏幕，再框选题干、全部选项与图片，并避开计时器。"}
-                </p>
-              </div>
-              <button
-                title="关闭"
-                onClick={() => {
-                  ocrEpoch.current++;
-                  setSourceModal(null);
-                }}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            {sourceSelecting && <p role="status">正在读取来源画面…</p>}
-            {error && (
-              <p className="error" role="alert">
-                {error} 请选择屏幕并框选题目区域，或重新选择可用窗口。
+        <Dialog
+          className="sources-modal"
+          label="选择捕获来源"
+          onDismiss={dismissSources}
+        >
+          <div className="modal-heading">
+            <div>
+              <h2>
+                {sourceModal === "audio"
+                  ? "选择系统音频来源"
+                  : "选择屏幕或窗口"}
+              </h2>
+              <p>
+                {sourceModal === "audio"
+                  ? "采集系统播放声音，麦克风另行选择。此操作不会保存屏幕视频。"
+                  : "浏览器练习建议选择所在屏幕，再框选题干、全部选项与图片，并避开计时器。"}
               </p>
-            )}
-            <div className="sources-grid">
-              {sources
-                .filter(
-                  (s) => sourceModal !== "audio" || s.id.startsWith("screen:"),
-                )
-                .map((s) => (
-                  <button
-                    key={s.id}
-                    disabled={sourceSelecting}
-                    onClick={() => void run(() => chooseSource(s))}
-                  >
-                    {s.thumbnail.length > 100 ? (
-                      <img src={s.thumbnail} alt="捕获来源预览" />
-                    ) : (
-                      <span className="muted">
-                        窗口预览不可用，建议改选所在屏幕
-                      </span>
-                    )}
-                    <span>{s.name}</span>
-                  </button>
-                ))}
             </div>
-            <p className="muted">选择前请确认画面中没有无关敏感信息。</p>
-          </section>
-        </div>
+            <button title="关闭" onClick={dismissSources}>
+              <X size={18} />
+            </button>
+          </div>
+          {sourceSelecting && <p role="status">正在读取来源画面…</p>}
+          {error && (
+            <p className="error" role="alert">
+              {error} 请选择屏幕并框选题目区域，或重新选择可用窗口。
+            </p>
+          )}
+          <div className="sources-grid">
+            {sources
+              .filter(
+                (s) => sourceModal !== "audio" || s.id.startsWith("screen:"),
+              )
+              .map((s) => (
+                <button
+                  key={s.id}
+                  disabled={sourceSelecting}
+                  onClick={() => void run(() => chooseSource(s))}
+                >
+                  {s.thumbnail.length > 100 ? (
+                    <img src={s.thumbnail} alt="捕获来源预览" />
+                  ) : (
+                    <span className="muted">
+                      窗口预览不可用，建议改选所在屏幕
+                    </span>
+                  )}
+                  <span>{s.name}</span>
+                </button>
+              ))}
+          </div>
+          <p className="muted">选择前请确认画面中没有无关敏感信息。</p>
+        </Dialog>
       )}
       {frame && source && !sourceModal && (
         <CropModal
@@ -2046,132 +2172,130 @@ export function App() {
           crop={crop}
           onClose={() => setFrame(undefined)}
           onApply={(value) => {
-            ocrEpoch.current++;
-            stableScan.current.reset();
+            resetScreenScan();
             lastVisualFrame.current = "";
-            setScreenBusy(false);
-            clearTimeout(autoTimer.current);
             stateRef.current.crop = value;
             setCrop(value);
+            setCaptureConfirmed(true);
             setScreenshot(undefined);
             setImageAttachment(undefined);
             setFrame(undefined);
+            if (practiceActive && settings.mode === "practice" && !paused && !stopping) {
+              setScreenActive(true);
+              setScreenState("准备连续识别…");
+            }
             setNotice(value ? "已设置题目选区" : "将识别完整来源");
           }}
         />
       )}
       {editor && (
-        <div className="modal-backdrop">
-          <section
-            className="modal editor-modal"
-            role="dialog"
-            aria-label="编辑个人资料"
-          >
-            <div className="modal-heading">
-              <h2>{editor.id ? "编辑资料" : "添加个人资料"}</h2>
-              <button title="关闭" onClick={() => setEditor(undefined)}>
-                <X size={18} />
-              </button>
-            </div>
-            <label>
-              资料标题
-              <input
-                aria-label="资料标题"
-                value={editor.title || ""}
-                onChange={(e) =>
-                  setEditor({ ...editor, title: e.target.value })
-                }
-              />
-            </label>
-            <label>
-              资料类别
-              <select
-                value={editor.kind || "技术笔记"}
-                onChange={(e) => setEditor({ ...editor, kind: e.target.value })}
-              >
-                {[
-                  "简历",
-                  "项目经历",
-                  "岗位 JD",
-                  "技术笔记",
-                  "准备答案",
-                  "简历 / 导入资料",
-                ].map((k) => (
-                  <option key={k}>{k}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              内容
-              <textarea
-                aria-label="资料内容"
-                placeholder="写下真实职责、技术方案、成果与可核对的事实…"
-                value={editor.content || ""}
-                onChange={(e) =>
-                  setEditor({
-                    ...editor,
-                    content: e.target.value,
-                    profile: refreshProfile(e.target.value, editor.profile),
-                  })
-                }
-              />
-            </label>
-            <ProfileEditor
-              content={editor.content || ""}
-              profile={editor.profile}
-              onChange={(profile) => setEditor({ ...editor, profile })}
+        <Dialog
+          className="editor-modal"
+          label="编辑个人资料"
+          onDismiss={() => setEditor(undefined)}
+        >
+          <div className="modal-heading">
+            <h2>{editor.id ? "编辑资料" : "添加个人资料"}</h2>
+            <button title="关闭" onClick={() => setEditor(undefined)}>
+              <X size={18} />
+            </button>
+          </div>
+          <label>
+            资料标题
+            <input
+              aria-label="资料标题"
+              value={editor.title || ""}
+              onChange={(e) =>
+                setEditor({ ...editor, title: e.target.value })
+              }
             />
-            <footer>
-              {editor.id && (
-                <button
-                  className="danger-text"
-                  onClick={() =>
-                    void run(async () => {
-                      await api("material-delete", editor.id);
-                      setEditor(undefined);
-                      await refresh();
-                    })
-                  }
-                >
-                  <Trash2 size={15} />
-                  删除资料
-                </button>
-              )}
-              <button className="primary" onClick={() => void run(saveEditor)}>
-                保存到本机
-                <Check size={15} />
-              </button>
-            </footer>
-          </section>
-        </div>
-      )}
-      {confirmClear && (
-        <div className="modal-backdrop">
-          <section
-            className="modal small-modal"
-            role="dialog"
-            aria-label="确认清空历史"
-          >
-            <h2>清空所有问答历史？</h2>
-            <p>本地缓存也会清除。资料库不受影响。</p>
-            <div className="button-row">
-              <button onClick={() => setConfirmClear(false)}>取消</button>
+          </label>
+          <label>
+            资料类别
+            <select
+              value={editor.kind || "技术笔记"}
+              onChange={(e) => setEditor({ ...editor, kind: e.target.value })}
+            >
+              {[
+                "简历",
+                "项目经历",
+                "岗位 JD",
+                "技术笔记",
+                "准备答案",
+                "简历 / 导入资料",
+              ].map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            内容
+            <textarea
+              aria-label="资料内容"
+              placeholder="写下真实职责、技术方案、成果与可核对的事实…"
+              value={editor.content || ""}
+              onChange={(e) =>
+                setEditor({
+                  ...editor,
+                  content: e.target.value,
+                  profile: refreshProfile(e.target.value, editor.profile),
+                })
+              }
+            />
+          </label>
+          <ProfileEditor
+            content={editor.content || ""}
+            profile={editor.profile}
+            onChange={(profile) => setEditor({ ...editor, profile })}
+          />
+          <footer>
+            {editor.id && (
               <button
                 className="danger-text"
                 onClick={() =>
                   void run(async () => {
-                    await api("history-clear");
-                    setConfirmClear(false);
+                    await api("material-delete", editor.id);
+                    setEditor(undefined);
                     await refresh();
-                    setNotice("历史与问答缓存已清空");
                   })
                 }
               >
-                确认清空
+                <Trash2 size={15} />
+                删除资料
               </button>
-            </div>
-          </section>
-        </div>
+            )}
+            <button className="primary" onClick={() => void run(saveEditor)}>
+              保存到本机
+              <Check size={15} />
+            </button>
+          </footer>
+        </Dialog>
+      )}
+      {confirmClear && (
+        <Dialog
+          className="small-modal"
+          label="确认清空历史"
+          onDismiss={() => setConfirmClear(false)}
+        >
+          <h2>清空所有问答历史？</h2>
+          <p>本地缓存也会清除。资料库不受影响。</p>
+          <div className="button-row">
+            <button onClick={() => setConfirmClear(false)}>取消</button>
+            <button
+              className="danger-text"
+              onClick={() =>
+                void run(async () => {
+                  await api("history-clear");
+                  setConfirmClear(false);
+                  await refresh();
+                  setNotice("历史与问答缓存已清空");
+                })
+              }
+            >
+              确认清空
+            </button>
+          </div>
+        </Dialog>
       )}
     </div>
   );
@@ -2204,76 +2328,70 @@ function CropModal({
     };
   };
   return (
-    <div className="modal-backdrop">
-      <section
-        className="modal crop-modal"
-        role="dialog"
-        aria-label="设置题目区域"
+    <Dialog className="crop-modal" label="设置题目区域" onDismiss={onClose}>
+      <div className="modal-heading">
+        <div>
+          <h2>框选题目区域</h2>
+          <p>在画面上拖动，尽量包含题干、全部选项和约束。</p>
+        </div>
+        <button title="关闭" onClick={onClose}>
+          <X size={18} />
+        </button>
+      </div>
+      <div
+        ref={surface}
+        className="crop-surface"
+        onPointerDown={(e) => {
+          start.current = point(e);
+          surface.current!.setPointerCapture(e.pointerId);
+          setRect(undefined);
+        }}
+        onPointerMove={(e) => {
+          if (!start.current) return;
+          const p = point(e),
+            s = start.current;
+          setRect({
+            x: Math.min(s.x, p.x),
+            y: Math.min(s.y, p.y),
+            width: Math.abs(s.x - p.x),
+            height: Math.abs(s.y - p.y),
+          });
+        }}
+        onPointerUp={() => {
+          start.current = undefined;
+        }}
       >
-        <div className="modal-heading">
-          <div>
-            <h2>框选题目区域</h2>
-            <p>在画面上拖动，尽量包含题干、全部选项和约束。</p>
-          </div>
-          <button title="关闭" onClick={onClose}>
-            <X size={18} />
+        <img src={frame.image} alt="题目截图" draggable={false} />
+        {rect && (
+          <div
+            className="crop-rect"
+            style={{
+              left: `${(rect.x / frame.width) * 100}%`,
+              top: `${(rect.y / frame.height) * 100}%`,
+              width: `${(rect.width / frame.width) * 100}%`,
+              height: `${(rect.height / frame.height) * 100}%`,
+            }}
+          />
+        )}
+      </div>
+      <footer>
+        <span className="muted">
+          {rect
+            ? `${Math.round(rect.width)} × ${Math.round(rect.height)} 像素`
+            : "尚未框选"}
+        </span>
+        <div className="button-row">
+          <button onClick={() => onApply()}>使用完整画面</button>
+          <button
+            className="primary"
+            disabled={!rect || rect.width < 5 || rect.height < 5}
+            onClick={() => onApply(rect)}
+          >
+            使用选区
+            <Check size={15} />
           </button>
         </div>
-        <div
-          ref={surface}
-          className="crop-surface"
-          onPointerDown={(e) => {
-            start.current = point(e);
-            surface.current!.setPointerCapture(e.pointerId);
-            setRect(undefined);
-          }}
-          onPointerMove={(e) => {
-            if (!start.current) return;
-            const p = point(e),
-              s = start.current;
-            setRect({
-              x: Math.min(s.x, p.x),
-              y: Math.min(s.y, p.y),
-              width: Math.abs(s.x - p.x),
-              height: Math.abs(s.y - p.y),
-            });
-          }}
-          onPointerUp={() => {
-            start.current = undefined;
-          }}
-        >
-          <img src={frame.image} alt="题目截图" draggable={false} />
-          {rect && (
-            <div
-              className="crop-rect"
-              style={{
-                left: `${(rect.x / frame.width) * 100}%`,
-                top: `${(rect.y / frame.height) * 100}%`,
-                width: `${(rect.width / frame.width) * 100}%`,
-                height: `${(rect.height / frame.height) * 100}%`,
-              }}
-            />
-          )}
-        </div>
-        <footer>
-          <span className="muted">
-            {rect
-              ? `${Math.round(rect.width)} × ${Math.round(rect.height)} 像素`
-              : "尚未框选"}
-          </span>
-          <div className="button-row">
-            <button onClick={() => onApply()}>使用完整画面</button>
-            <button
-              className="primary"
-              disabled={!rect || rect.width < 5 || rect.height < 5}
-              onClick={() => onApply(rect)}
-            >
-              使用选区
-              <Check size={15} />
-            </button>
-          </div>
-        </footer>
-      </section>
-    </div>
+      </footer>
+    </Dialog>
   );
 }

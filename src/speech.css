@@ -1,11 +1,12 @@
 .speech-partial {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.6;
   color: var(--accent);
-  margin: 4px 16px 10px;
+  margin: 4px 14px 5px;
   flex-shrink: 0;
   max-height: 55px;
   overflow: auto;
+  overflow-wrap: anywhere;
 }
 .usage-view .speech-partial {
   color: inherit;
@@ -14,4 +15,10 @@
   font-size: 11px;
   max-height: 40px;
   text-shadow: inherit;
+}
+
+@media (max-height: 260px) {
+  .usage-view .speech-partial {
+    max-height: 20px;
+  }
 }

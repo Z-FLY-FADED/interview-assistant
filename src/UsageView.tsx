@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { ArrowUpRight } from "lucide-react";
+import { useEffect, type CSSProperties, type ReactNode } from "react";
 import type { Citation } from "../shared/types";
 import { CitedAnswer } from "./CitedAnswer";
 export function UsageView({
@@ -10,6 +11,7 @@ export function UsageView({
   onQuestion,
   onAnswer,
   onAsk,
+  practiceControls,
   status,
   error,
   background,
@@ -24,6 +26,7 @@ export function UsageView({
   onQuestion: (v: string) => void;
   onAnswer: (v: string) => void;
   onAsk: () => void;
+  practiceControls?: ReactNode;
   status: string;
   error: string;
   background: number;
@@ -32,9 +35,16 @@ export function UsageView({
 }) {
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.key === "Enter") {
+      if (
+        event.key === "Enter" &&
+        event.ctrlKey &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.isComposing
+      ) {
         event.preventDefault();
-        onAsk();
+        if (!event.repeat) onAsk();
       }
     };
     window.addEventListener("keydown", handler);
@@ -43,14 +53,20 @@ export function UsageView({
   return (
     <div
       className={`usage-view ${textColor}`}
-      style={{ "--ghost-fill": background } as React.CSSProperties}
+      style={{ "--overlay-fill": background } as CSSProperties}
     >
       <section className="usage-question">
         <header title="拖动此处移动窗口。Ctrl+Shift+O 打开管理界面；Ctrl+Shift+I 切换鼠标穿透。">
           <span>收录的问题</span>
-          <small title={status}>{status}</small>
-          <button aria-label="打开管理界面" onClick={onManage}>
-            工作台 ↗
+          <small title={status} role="status">
+            {status}
+          </small>
+          <button
+            aria-label="打开管理界面"
+            title="Ctrl+Shift+O"
+            onClick={onManage}
+          >
+            工作台 <ArrowUpRight size={13} aria-hidden="true" />
           </button>
         </header>
         <textarea
@@ -67,7 +83,8 @@ export function UsageView({
       </section>
       <section className="usage-answer">
         <header title="Ctrl+Enter 或 Ctrl+Shift+Enter 生成回答；Ctrl+Shift+P 暂停；Ctrl+Shift+S 停止。">
-          回答内容
+          <span>回答内容</span>
+          {practiceControls || <kbd title="生成回答">Ctrl+Enter</kbd>}
         </header>
         {answer && citations.length > 0 ? (
           <CitedAnswer

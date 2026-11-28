@@ -1,23 +1,23 @@
 .profile-editor {
-  border: 1px solid #3c4251;
-  background: #161b24;
-  border-radius: 8px;
-  padding: 14px;
-  margin: 17px 0;
+  margin: 15px 0;
+  padding: 12px 14px;
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 .profile-editor summary {
-  font-size: 12px;
-  color: #c0b0e2;
+  color: var(--accent);
+  font-size: 13px;
   cursor: pointer;
 }
 .profile-editor > p {
-  font-size: 10px;
-  margin: 11px 0;
+  margin: 9px 0;
+  font-size: 12px;
 }
 .profile-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 13px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 .profile-field {
   display: flex;
@@ -29,37 +29,34 @@
   display: flex;
   justify-content: space-between;
   gap: 10px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .profile-field small {
-  font-size: 9px;
-  color: #8490a4;
+  color: var(--muted);
+  font-size: 11px;
   max-width: 60%;
   overflow-wrap: anywhere;
 }
 .profile-field textarea {
   height: 95px;
   min-height: 65px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .profile-field .review-profile {
   display: flex;
   align-items: center;
   justify-content: flex-start;
   gap: 5px;
-  font-size: 10px;
-  color: #9aaaad;
+  color: var(--muted);
+  font-size: 12px;
 }
 .profile-field .review-profile input {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
 }
 .profile-editor > button {
-  margin-top: 13px;
-  font-size: 10px;
-}
-.editor-modal {
-  max-width: 850px;
+  margin-top: 12px;
+  font-size: 12px;
 }
 @media (max-width: 600px) {
   .profile-grid {
