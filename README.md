@@ -1,14 +1,14 @@
-# Interview Copilot 个人桌面助手
+# Interview Assistant
 
 **简体中文** · [English](README.en.md)
 
-Interview Copilot 是面向 Windows 11 的桌面助手，用于面试准备和允许使用 AI 的练习。它可以接收手动输入、本地语音转录和屏幕 OCR 识别的题目，并通过配置的模型生成回答。工作台和悬浮视图共用一个窗口。
+Interview Assistant 是面向 Windows 11 的桌面助手，用于面试准备和允许使用 AI 的练习。它可以接收手动输入、本地语音转录和屏幕 OCR 识别的题目，并通过配置的模型生成回答。工作台和悬浮视图共用一个窗口。
 
 ## 安装与使用
 
-当前发布版本为 **v0.2.8**，适用于 **Windows 11 x64**。升级前先退出正在运行的旧版。安装包、说明文件和 SHA-256 清单见 [v0.2.8 发布页](https://github.com/Z-FLY-FADED/interview-copilot/releases/tag/v0.2.8)。
+当前发布版本为 **v0.2.8**，适用于 **Windows 11 x64**。安装后可在桌面或开始菜单中找到 **Interview Copilot**。升级前先退出正在运行的旧版。安装包、说明文件和 SHA-256 清单见 [v0.2.8 发布页](https://github.com/Z-FLY-FADED/interview-assistant/releases/tag/v0.2.8)。
 
-1. 下载并运行 [Interview-Copilot-Setup-0.2.8.exe](https://github.com/Z-FLY-FADED/interview-copilot/releases/download/v0.2.8/Interview-Copilot-Setup-0.2.8.exe)。如需核对下载文件，在其所在目录执行 `Get-FileHash .\Interview-Copilot-Setup-0.2.8.exe -Algorithm SHA256`，将结果与 [校验清单](https://github.com/Z-FLY-FADED/interview-copilot/releases/download/v0.2.8/checksums-0.2.8.json) 中的安装包条目比较。
+1. 下载并运行 [Interview-Copilot-Setup-0.2.8.exe](https://github.com/Z-FLY-FADED/interview-assistant/releases/download/v0.2.8/Interview-Copilot-Setup-0.2.8.exe)。如需核对下载文件，在其所在目录执行 `Get-FileHash .\Interview-Copilot-Setup-0.2.8.exe -Algorithm SHA256`，将结果与 [校验清单](https://github.com/Z-FLY-FADED/interview-assistant/releases/download/v0.2.8/checksums-0.2.8.json) 中的安装包条目比较。
 2. 打开程序，点击悬浮窗右上角的「工作台」，或按 **Ctrl+Shift+O**。在「设置 → 模型与问答」连接本机 Codex CLI 或填写兼容 API 服务的配置。
 3. 回到「辅助工作台」，输入一道练习题并点击「生成回答」。手动问答验证通过后，可在「问题来源」选用屏幕 OCR 或音频转录。底栏可以暂停或停止采集和问答。
 
@@ -54,7 +54,7 @@ API URL 可填写服务根地址、`/v1` 等完整前缀，或完整的 `/chat/c
 
 在「设置 → 悬浮与窗口」点击“启用无图标后台启动”，会保存后台启动、隐藏任务栏与托盘图标、关闭窗口后继续后台的偏好。下次打开时不弹窗、不创建托盘；普通重复打开也保持后台。按 **Ctrl+Shift+Space** 显示/隐藏界面，按 **Ctrl+Shift+Q** 完全退出。快捷键冲突时会显示恢复入口；全新数据目录默认保留可见窗口。
 
-也可运行 `Interview Copilot.exe --show` 找回界面。升级会读取已有的本地偏好。
+也可在安装目录运行 `& '.\Interview Copilot.exe' --show` 找回 v0.2.8 的界面。用当前源码打包后，在安装目录运行 `& '.\Interview Assistant.exe' --show`。
 
 [GitHub 核查记录](docs/GitHub窗口行为核查-2026-10-30.md)说明参考项目采用的窗口策略及限制，不把项目宣传当成“不可检测”证据。
 
@@ -90,7 +90,7 @@ PyAV 固定为 16.1.0，避免新版本移除 `metadata_errors` 参数造成转�
 
 ## 数据与隐私
 
-默认目录：`%APPDATA%/Interview Copilot/`。设置页面可打开实际目录。`copilot.sqlite` 保存设置、资料及可选问答历史；`api-key.enc` 使用 Electron safeStorage / Windows DPAPI 加密。密钥不回传前端，不存日志，不写入源码。加密保护的是密钥，资料库本身不是加密数据库。
+应用使用 `%APPDATA%/Interview Copilot/` 作为默认数据目录，以便读取已有的本地数据。设置页面可打开实际目录。`copilot.sqlite` 保存设置、资料及可选问答历史；`api-key.enc` 使用 Electron safeStorage / Windows DPAPI 加密。密钥不回传前端，不存日志，不写入源码。加密保护的是密钥，资料库本身不是加密数据库。
 
 截图临时文件在 OCR 完成后删除；语音临时 WAV 在转录后删除，停止进程时 Python finally 可能来不及执行，转录引擎启动时会清理本应用超过 10 分钟的残留 WAV。关闭历史记录后不再保存新的问答；历史最多 200 条。设置提供删除密钥、清空历史和删除全部本地资料的操作。首次升级旧数据库会生成 `copilot.pre-0.2.sqlite`。清空历史只清活动数据库，升级备份会保留；“删除全部本地数据”经确认后也会清理该升级备份，以及本应用 `backups/日期时间/` 中的数据库和密钥备份，不跟随目录链接，不删除原始导入文件或项目源码备份。退出不会在服务商端撤销 API Key，需到相应服务商控制台操作。
 
@@ -109,11 +109,11 @@ npm run pack
 
 需要 Node.js 24 与 npm。`npm run dev` 构建并启动原生 Electron 窗口，`npm start` 启动已构建版本。源码前端和预加载桥接分别编译，renderer 开启沙盒、上下文隔离、关闭 Node，IPC 检查调用窗口与页面来源。SQLite 使用 sql.js，避免 Electron 原生 SQLite ABI 重编译问题。测试写入隔离的 `.test-data` 目录，不读取真实密钥，不调用真实付费推理。`test:integration` 需先初始化本地语音，并关闭正在使用全局快捷键的正式应用；它会生成 PDF/DOCX/TXT 及本地合成语音测试数据，验证真实本地 Whisper、HTTP 兼容服务和图片协议。`vitest.config.ts` 仅收集 `tests/`，不重复执行源码备份中的旧测试。
 
-本地打包输出在 `release/`。未配置代码签名证书，Windows 会显示未签名发布者提示。Electron 下载慢时，可在当前命令环境设置 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` 后安装运行时，并核对官方校验和。
+本地打包输出在 `release/`，安装包命名为 `Interview-Assistant-Setup-<版本号>.exe`。未配置代码签名证书，Windows 会显示未签名发布者提示。Electron 下载慢时，可在当前命令环境设置 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` 后安装运行时，并核对官方校验和。
 
 ## 验证与故障排查
 
-v0.2.8 发布前通过了 53 项单元测试、类型检查和构建。在同一台 Windows 11 电脑上以空白配置模拟新机，安装、首次启动、重启后保留设置和 125% 缩放下的工作台均通过。Edge 单窗口捕获使用本地模拟题和模拟问答接口通过了 7 项回归。[v0.2.8 发布说明](https://github.com/Z-FLY-FADED/interview-copilot/releases/tag/v0.2.8)
+v0.2.8 发布前通过了 53 项单元测试、类型检查和构建。在同一台 Windows 11 电脑上以空白配置模拟新机，安装、首次启动、重启后保留设置和 125% 缩放下的工作台均通过。Edge 单窗口捕获使用本地模拟题和模拟问答接口通过了 7 项回归。[v0.2.8 发布说明](https://github.com/Z-FLY-FADED/interview-assistant/releases/tag/v0.2.8)
 
 屏幕框选的两轮测试均通过文字题识别与换题。图题首轮多发了一次纯文本模拟请求，复测时授权附图后连续识别停止。遇到这种情况，可以选择 Edge 窗口，或用「截取图片预览」核对后手动附图。早期版本记录见 [v0.2.4 浏览器测试](docs/浏览器测试-0.2.4.md) 和 [v0.2.3 验收报告](docs/验收报告-0.2.3.md)。
 

@@ -31,7 +31,7 @@ if sys.argv[1] == "--pid":
         if owner.value == target:
             title = ctypes.create_unicode_buffer(256)
             user32.GetWindowTextW(handle, title, 256)
-            if title.value == "Interview Copilot":
+            if title.value in ("Interview Assistant", "Interview Copilot"):
                 matches.append(inspect(handle))
         return True
     user32.EnumWindows(visit, 0)

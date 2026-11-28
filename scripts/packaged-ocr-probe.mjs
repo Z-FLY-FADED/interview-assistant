@@ -1,6 +1,7 @@
 import { _electron as electron } from "playwright";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { resolvePackagedExecutable } from "./packaged-executable.mjs";
 const env = {
   ...process.env,
   COPILOT_DATA_DIR: resolve(".test-data", `ocr-probe-${Date.now()}`),
@@ -8,7 +9,7 @@ const env = {
 };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({
-  executablePath: resolve("release/win-unpacked/Interview Copilot.exe"),
+  executablePath: resolvePackagedExecutable(),
   args: [],
   env,
 });

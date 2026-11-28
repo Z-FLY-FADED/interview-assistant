@@ -4,7 +4,7 @@ import {readFile,writeFile,copyFile,mkdir,rename} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-const running=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`@(Get-CimInstance Win32_Process -Filter "Name='Interview Copilot.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' }).Count`],{encoding:'utf8',windowsHide:true}).trim();
+const running=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`@(Get-CimInstance Win32_Process -Filter "Name='Interview Assistant.exe' OR Name='Interview Copilot.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' }).Count`],{encoding:'utf8',windowsHide:true}).trim();
 if(Number(running))throw new Error('Exit the formal application before applying browser defaults');
 const evidence=JSON.parse(await readFile('output/qa-v024/packaged-acceptance.json','utf8'));
 if(evidence.version!=='0.2.4'||evidence.failed||evidence.browser.results.length!==7||evidence.browser.results.some(r=>r.status!=='passed'))throw new Error('Packaged real-browser acceptance is required');

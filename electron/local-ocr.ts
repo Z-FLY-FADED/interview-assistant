@@ -23,7 +23,7 @@ export class LocalOCR {
       const child = utilityProcess.fork(
         this.runnerPath,
         [this.modulePath, this.langPath],
-        { serviceName: "Interview Copilot Local OCR", stdio: "ignore" },
+        { serviceName: "Interview Assistant Local OCR", stdio: "ignore" },
       );
       this.child = child;
       child.on(

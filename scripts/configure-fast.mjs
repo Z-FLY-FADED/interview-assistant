@@ -4,7 +4,7 @@ import {readFile,writeFile,mkdir,copyFile,rename} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
-const running=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`@(Get-CimInstance Win32_Process -Filter "Name='Interview Copilot.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' }).Count`],{encoding:'utf8',windowsHide:true}).trim();
+const running=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`@(Get-CimInstance Win32_Process -Filter "Name='Interview Assistant.exe' OR Name='Interview Copilot.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' }).Count`],{encoding:'utf8',windowsHide:true}).trim();
 if(Number(running))throw new Error('Exit the application before changing its profile');
 const evidence=JSON.parse(await readFile(resolve('output/live-api-2026-11-02-deepseek-v4.1-flash-1017/results.json'),'utf8'));
 if(evidence.version!=='0.2.3'||!evidence.results.some(r=>r.name==='real text inference and rendered answer'&&r.status==='passed'))throw new Error('Current packaged live text acceptance is required');

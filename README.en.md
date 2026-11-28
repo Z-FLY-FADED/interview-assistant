@@ -1,14 +1,14 @@
-# Interview Copilot
+# Interview Assistant
 
 [简体中文](README.md) · **English**
 
-Interview Copilot is a Windows 11 desktop assistant for interview preparation and practice that permits AI assistance. Enter a question manually, transcribe audio locally, or read it from the screen with OCR. The assistant generates an answer using the configured model. The workbench and floating view share one window.
+Interview Assistant is a Windows 11 desktop assistant for interview preparation and practice that permits AI assistance. Enter a question manually, transcribe audio locally, or read it from the screen with OCR. The assistant generates an answer using the configured model. The workbench and floating view share one window.
 
 ## Install and get started
 
-The current release is **v0.2.8** for **Windows 11 x64**. Quit the running app before upgrading. The release page includes the installer, documentation, and SHA-256 checksums. [v0.2.8 release](https://github.com/Z-FLY-FADED/interview-copilot/releases/tag/v0.2.8)
+The current release is **v0.2.8** for **Windows 11 x64**. The installed app appears as **Interview Copilot** on the desktop and in the Start menu. Quit the running app before upgrading. The release page includes the installer, documentation, and SHA-256 checksums. [v0.2.8 release](https://github.com/Z-FLY-FADED/interview-assistant/releases/tag/v0.2.8)
 
-1. Download and run the installer. To verify the download, run `Get-FileHash .\Interview-Copilot-Setup-0.2.8.exe -Algorithm SHA256` from the download folder and compare the hash with the installer entry in the manifest. [Installer](https://github.com/Z-FLY-FADED/interview-copilot/releases/download/v0.2.8/Interview-Copilot-Setup-0.2.8.exe) · [Checksum manifest](https://github.com/Z-FLY-FADED/interview-copilot/releases/download/v0.2.8/checksums-0.2.8.json)
+1. Download and run the installer. To verify the download, run `Get-FileHash .\Interview-Copilot-Setup-0.2.8.exe -Algorithm SHA256` from the download folder and compare the hash with the installer entry in the manifest. [Installer](https://github.com/Z-FLY-FADED/interview-assistant/releases/download/v0.2.8/Interview-Copilot-Setup-0.2.8.exe) · [Checksum manifest](https://github.com/Z-FLY-FADED/interview-assistant/releases/download/v0.2.8/checksums-0.2.8.json)
 2. Open the app. Click **Workbench** (工作台) in the upper-right corner of the floating view or press **Ctrl+Shift+O**. In **Settings → Model and Q&A** (设置 → 模型与问答), connect the local Codex CLI or configure a compatible API service.
 3. Return to the workbench, enter a practice question, and click **Generate answer** (生成回答). After a manual answer succeeds, try screen OCR or audio transcription under **Question source** (问题来源). The bottom bar lets you pause or stop capture and answering.
 
@@ -54,7 +54,7 @@ Move the window to an unused part of the screen if its text obscures the content
 
 In **Settings → Floating view and window** (设置 → 悬浮与窗口), **Enable background startup without icons** (启用无图标后台启动) saves preferences for starting in the background, hiding the taskbar and tray icons, and continuing after the window closes. Press **Ctrl+Shift+Space** to show or hide the window and **Ctrl+Shift+Q** to exit. The app provides a recovery entry if a shortcut conflicts. A fresh profile starts with a visible window.
 
-Run `Interview Copilot.exe --show` to bring the window back. Upgrades read the existing local preferences. [Earlier window behavior review (Chinese)](docs/GitHub窗口行为核查-2026-10-30.md)
+From the installation directory, run `& '.\Interview Copilot.exe' --show` to bring back the v0.2.8 window. For a build from the current source, run `& '.\Interview Assistant.exe' --show`. [Earlier window behavior review (Chinese)](docs/GitHub窗口行为核查-2026-10-30.md)
 
 ## System tray and sharing preview
 
@@ -92,7 +92,7 @@ When an image changes while the text stays the same, the app reads the region ag
 
 ## Data and privacy
 
-The default data directory is `%APPDATA%/Interview Copilot/`. Open it from settings. `copilot.sqlite` stores settings, materials, and optional answer history. Electron safeStorage uses Windows DPAPI to encrypt the key in `api-key.enc`. Credentials stay in the main process and out of logs and source. The materials database is unencrypted.
+The app uses `%APPDATA%/Interview Copilot/` as its default data directory so it can read existing local data. Open it from settings. `copilot.sqlite` stores settings, materials, and optional answer history. Electron safeStorage uses Windows DPAPI to encrypt the key in `api-key.enc`. Credentials stay in the main process and out of logs and source. The materials database is unencrypted.
 
 Temporary screenshots are removed after OCR. Temporary WAV files are removed after transcription. The transcription engine clears leftover app WAV files older than ten minutes on startup. History keeps up to 200 entries and can be disabled. Settings provide actions to delete the stored key, clear history, or delete all local app data. An upgrade from an old database creates `copilot.pre-0.2.sqlite`. Clearing history affects the active database. Confirming deletion of all app data also clears the migration backup and the app's timestamped database and key backups. Imported originals are preserved. Use the provider's console to revoke an API key.
 
@@ -111,11 +111,11 @@ npm run pack
 
 Use Node.js 24 and npm. `npm run dev` builds and launches the Electron window. `npm start` launches an existing build. The renderer runs with sandboxing and context isolation, with Node integration disabled. IPC checks the caller's window and page origin. The app uses sql.js for SQLite. The standard test commands use isolated data in `.test-data` and mock model endpoints. Before running `npm run test:integration`, set up local transcription and quit the app if it holds the global shortcuts. The integration test generates documents and synthetic audio to exercise local Whisper, compatible HTTP endpoints, and image requests. Vitest collects tests in `tests/`.
 
-Packaged builds go to `release/`. Windows may display an unsigned publisher prompt. If the Electron download is slow, you can set `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` for that shell and verify the official checksum.
+Packaged builds go to `release/`. The installer is named `Interview-Assistant-Setup-<version>.exe`. Windows may display an unsigned publisher prompt. If the Electron download is slow, you can set `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` for that shell and verify the official checksum.
 
 ## Verification and troubleshooting
 
-Before v0.2.8 shipped, 53 unit tests, type checking, and the build passed. On one Windows 11 computer with a clean app profile, installation, first launch, settings persistence, and the workbench at 125% display scaling passed. Edge window capture passed seven checks on a local practice page with a mock answer endpoint. [v0.2.8 release notes](https://github.com/Z-FLY-FADED/interview-copilot/releases/tag/v0.2.8)
+Before v0.2.8 shipped, 53 unit tests, type checking, and the build passed. On one Windows 11 computer with a clean app profile, installation, first launch, settings persistence, and the workbench at 125% display scaling passed. Edge window capture passed seven checks on a local practice page with a mock answer endpoint. [v0.2.8 release notes](https://github.com/Z-FLY-FADED/interview-assistant/releases/tag/v0.2.8)
 
 Both screen-region runs passed text recognition and question changes. The first run sent an extra text-only request for an image question. In the second, continuous recognition stopped after image attachment was enabled. If this happens, choose the Edge window or inspect and attach the screenshot manually. [v0.2.4 browser tests (Chinese)](docs/浏览器测试-0.2.4.md) · [v0.2.3 verification report (Chinese)](docs/验收报告-0.2.3.md)
 
@@ -123,7 +123,7 @@ If model discovery fails, check the URL prefix, API key, provider permissions, a
 
 Copy verifies the clipboard write. On Windows, the app tries a background clipboard bridge and verifies again if it cannot confirm the native write. It reports an error if the clipboard is unavailable. Clipboard write and read-back passed on the test machine with the desktop unlocked.
 
-If the floating view is hard to read, press **Ctrl+Shift+O** and adjust the background opacity or text color. If it stops receiving clicks, press **Ctrl+Shift+I** to turn off click-through or **Ctrl+Shift+S** to stop all tasks. If a shortcut conflicts, close the app using it and restart Interview Copilot, or change the show and hide shortcut.
+If the floating view is hard to read, press **Ctrl+Shift+O** and adjust the background opacity or text color. If it stops receiving clicks, press **Ctrl+Shift+I** to turn off click-through or **Ctrl+Shift+S** to stop all tasks. If a shortcut conflicts, close the app using it and restart Interview Assistant, or change the show and hide shortcut.
 
 ## References
 

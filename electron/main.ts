@@ -31,6 +31,7 @@ import {
 import { readFile, writeFile, unlink, stat } from "node:fs/promises";
 import {
   existsSync,
+  mkdirSync,
   readFileSync,
   writeFileSync,
   renameSync,
@@ -58,9 +59,11 @@ import { askCodex, checkCodexLogin } from "./codex";
 import { copyVerified } from './clipboard';
 import { needsOptionRecovery, normalizeOCRText, recoverOptionText } from "../shared/ocr";
 
-app.setName("Interview Copilot");
-if (process.env.COPILOT_DATA_DIR)
-  app.setPath("userData", process.env.COPILOT_DATA_DIR);
+app.setName("Interview Assistant");
+const userDataPath =
+  process.env.COPILOT_DATA_DIR || join(app.getPath("appData"), "Interview Copilot");
+mkdirSync(userDataPath, { recursive: true });
+app.setPath("userData", userDataPath);
 const single = app.requestSingleInstanceLock();
 if (!single) app.quit();
 let win: BrowserWindow;
@@ -209,7 +212,7 @@ function backgroundWindow() {
 }
 function refreshTray() {
   if (!tray || tray.isDestroyed() || !win || win.isDestroyed()) return;
-  tray.setToolTip(`Interview Copilot · ${paused ? "已暂停" : "运行中"}${win.isVisible() ? "" : " · 后台"}`);
+  tray.setToolTip(`${app.name} · ${paused ? "已暂停" : "运行中"}${win.isVisible() ? "" : " · 后台"}`);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "显示主界面", click: showMainWindow },
     { label: "后台运行（隐藏窗口）", click: backgroundWindow },
@@ -217,7 +220,7 @@ function refreshTray() {
     { label: "暂停 / 恢复采集", click: () => win.webContents.send("control", "toggle-pause") },
     { label: "停止全部任务", click: () => win.webContents.send("control", "emergency-stop") },
     { type: "separator" },
-    { label: "退出 Interview Copilot", click: () => app.quit() },
+    { label: `退出 ${app.name}`, click: () => app.quit() },
   ]));
 }
 function createTray() {
@@ -398,7 +401,7 @@ async function sources() {
     thumbnailSize: { width: 400, height: 240 },
   });
   return rows
-    .filter((s) => s.name !== "Interview Copilot")
+    .filter((s) => s.name !== app.name)
     .map((s) => ({
       id: s.id,
       name: s.name,
@@ -1161,7 +1164,7 @@ if (single)
         skipTaskbar: !settings.showTaskbarIcon,
         alwaysOnTop: settings.alwaysOnTop,
         backgroundColor: "#00000000",
-        title: "Interview Copilot",
+        title: app.name,
         webPreferences: {
           preload: join(__dirname, "preload.cjs"),
           contextIsolation: true,
@@ -1313,7 +1316,7 @@ if (single)
       await win.loadFile(join(app.getAppPath(), "dist/index.html"));
     })
     .catch((error) => {
-      dialog.showErrorBox("Interview Copilot 启动失败", redact(String(error)));
+      dialog.showErrorBox(`${app.name} 启动失败`, redact(String(error)));
       app.quit();
     });
 app.on("second-instance", (_event, commandLine) => {

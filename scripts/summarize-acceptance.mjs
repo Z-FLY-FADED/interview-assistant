@@ -1,6 +1,9 @@
 import { readFile, writeFile, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
-const version=JSON.parse(await readFile("package.json","utf8")).version;
+const packageInfo=JSON.parse(await readFile("package.json","utf8"));
+const version=packageInfo.version;
+const installer=`release/${packageInfo.build.nsis.artifactName.replace("${version}",version).replace("${ext}","exe")}`;
+const executable=`release/win-unpacked/${packageInfo.build.productName}.exe`;
 const files=[
   "output/qa/desktop-results.json",
   "output/qa/packaged-results.json",
@@ -18,7 +21,7 @@ for(const file of files){
   groups.push({file,modifiedAt:(await stat(file)).mtime.toISOString(),passed:rows.filter(r=>r.status==="passed").length,unverified:rows.filter(r=>r.status==="unverified").length,failed:rows.filter(r=>r.status==="failed").length});
 }
 const artifacts=[];
-for(const File of [`release/Interview-Copilot-Setup-${version}.exe`,`release/Interview-Copilot-Setup-${version}.exe.blockmap`,"release/win-unpacked/Interview Copilot.exe","release/win-unpacked/resources/app.asar"]){
+for(const File of [installer,`${installer}.blockmap`,executable,"release/win-unpacked/resources/app.asar"]){
   const bytes=await readFile(File);
   artifacts.push({File,Bytes:bytes.length,SHA256:createHash("sha256").update(bytes).digest("hex")});
 }

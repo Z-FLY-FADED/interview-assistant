@@ -6,6 +6,7 @@ import {mkdir,readFile,writeFile,copyFile,unlink} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import initSqlJs from 'sql.js';
+import { resolvePackagedExecutable } from './packaged-executable.mjs';
 
 // Genuine headful Edge -> unmodified desktopCapturer -> local OCR -> app UI.
 // Only the optional --live mode reads an encrypted credential copy; no assessment tabs.
@@ -68,7 +69,7 @@ try{
  const context=await browser.newContext({viewport:{width:1250,height:850},deviceScaleFactor:1});web=await context.newPage();await web.goto(localURL);await web.locator('#card').waitFor();
  report.browserVersion=browser.version();await saveShot(web,'browser-question-1.png');
  const env={...process.env,COPILOT_DATA_DIR:isolated};delete env.ELECTRON_RUN_AS_NODE;
- app=await electron.launch({executablePath:process.env.COPILOT_TEST_SOURCE==='1'?undefined:resolve(process.env.COPILOT_PACKAGED_EXE || 'release/win-unpacked/Interview Copilot.exe'),args:process.env.COPILOT_TEST_SOURCE==='1'?['.']:[],env});page=await app.firstWindow();page.setDefaultTimeout(45000);await page.getByLabel('当前问题',{exact:true}).waitFor();
+ app=await electron.launch({executablePath:process.env.COPILOT_TEST_SOURCE==='1'?undefined:resolvePackagedExecutable(),args:process.env.COPILOT_TEST_SOURCE==='1'?['.']:[],env});page=await app.firstWindow();page.setDefaultTimeout(45000);await page.getByLabel('当前问题',{exact:true}).waitFor();
  await app.evaluate(({BrowserWindow,net,screen})=>{const main=BrowserWindow.getAllWindows()[0],area=screen.getPrimaryDisplay().workArea;main.setBounds({x:area.x+Math.max(0,area.width-980),y:area.y+80,width:960,height:900});globalThis.browserNetwork=[];const fetch=net.fetch.bind(net);net.fetch=(url,init)=>{if(String(url).includes('/chat/completions')){const body=JSON.parse(init.body),last=body.messages.at(-1),image=Array.isArray(last.content)?last.content[1]?.image_url?.url:undefined;globalThis.browserNetwork.push({at:Date.now(),hasImage:Boolean(image),imageChars:image?.length||0,contextMessages:body.messages.length});}return fetch(url,init);};});
  report.appVersion=(await page.evaluate(()=>window.copilot.call('snapshot'))).version;assert.equal(report.appVersion,version);
  if(!live){await page.getByRole('button',{name:'设置',exact:true}).evaluate(b=>b.click());await page.getByLabel('API URL',{exact:true}).fill(localURL+'/v1');await page.getByRole('button',{name:'保存并连接',exact:true}).click();await page.getByRole('status').filter({hasText:'已连接模型列表'}).waitFor();await page.evaluate(()=>window.copilot.call('settings',{visionEnabled:true}));await page.reload();await page.getByRole('button',{name:'辅助工作台',exact:true}).evaluate(b=>b.click());}

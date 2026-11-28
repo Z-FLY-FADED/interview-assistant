@@ -4,6 +4,7 @@ import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
 import { readFile, writeFile, mkdir, copyFile, unlink } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { resolvePackagedExecutable } from './packaged-executable.mjs';
 
 // Explicitly invoked live acceptance: two small provider requests at most.
 // No credentials are printed or decrypted by this harness. The app uses safeStorage.
@@ -51,7 +52,7 @@ const env = { ...process.env, COPILOT_DATA_DIR: isolated }; delete env.ELECTRON_
 let application;
 const record = (name, status, extra={}) => { const result={name,status,...extra}; report.results.push(result); console.log(JSON.stringify(result)); };
 try {
-  application = await electron.launch({ executablePath: resolve(process.env.COPILOT_PACKAGED_EXE || 'release/win-unpacked/Interview Copilot.exe'), args: [], env });
+  application = await electron.launch({ executablePath: resolvePackagedExecutable(), args: [], env });
   const page = await application.firstWindow(); page.setDefaultTimeout(20000);
   await page.waitForFunction(()=>Boolean(window.copilot));
   const meta = await page.evaluate(()=>window.copilot.call('snapshot'));

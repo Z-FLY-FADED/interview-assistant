@@ -60,8 +60,8 @@ try {
   await page.getByLabel("悬浮问题").fill("WINDOW CAPTURE QA");
   const captureDesktop = async (label) => {
     await page.waitForTimeout(700); // display affinity takes effect on the next composition
-    const result = await app.evaluate(async ({ BrowserWindow, desktopCapturer, screen }) => {
-      const main = BrowserWindow.getAllWindows().find(w => w.getTitle() === "Interview Copilot");
+    const result = await app.evaluate(async ({ app, BrowserWindow, desktopCapturer, screen }) => {
+      const main = BrowserWindow.getAllWindows().find(w => w.getTitle() === app.name);
       const b = main.getBounds(), d = screen.getDisplayMatching(b);
       const rows = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) } });
       const image = rows.find(s => s.display_id === String(d.id)).thumbnail;
@@ -100,8 +100,8 @@ try {
       const receiverPage=await receiver.firstWindow();
       await receiverPage.getByLabel("悬浮问题").waitFor({state:"attached"});
       await receiverPage.evaluate(()=>window.copilot.call("window","background"));
-      const region=await app.evaluate(({BrowserWindow,screen})=>{
-        const b=BrowserWindow.getAllWindows().find(w=>w.getTitle()==="Interview Copilot").getBounds();
+      const region=await app.evaluate(({app,BrowserWindow,screen})=>{
+        const b=BrowserWindow.getAllWindows().find(w=>w.getTitle()===app.name).getBounds();
         const d=screen.getDisplayMatching(b);return {bounds:b,display:d.bounds,id:String(d.id)};
       });
       const readFrame=async(label)=>{
@@ -140,12 +140,12 @@ try {
   await check("capture exclusion survives hide/show, resize and view switch; disabling restores capture", async () => {
     if (!captureAvailable) return unavailable;
     await page.evaluate(()=>window.copilot.call("window","background"));
-    assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.getTitle()==="Interview Copilot").isVisible()),false);
+    assert.equal(await app.evaluate(({app,BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.getTitle()===app.name).isVisible()),false);
     await page.evaluate(()=>window.copilot.call("window","show"));
-    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.getTitle()==="Interview Copilot").setSize(700,450));
+    await app.evaluate(({app,BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.getTitle()===app.name).setSize(700,450));
     await page.evaluate(()=>window.copilot.call("settings",{overlay:false}));
     await page.evaluate(()=>window.copilot.call("settings",{overlay:true}));
-    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.getTitle()==="Interview Copilot").setSize(680,440));
+    await app.evaluate(({app,BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.getTitle()===app.name).setSize(680,440));
     const protectedAgain=await captureDesktop("capture-after-restore");
     assert.ok(protectedAgain.magenta<0.01 && protectedAgain.green>0.65,JSON.stringify(protectedAgain));
     await page.evaluate(()=>window.copilot.call("settings",{captureProtection:false}));

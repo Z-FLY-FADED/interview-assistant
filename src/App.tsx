@@ -873,7 +873,7 @@ export function App() {
           <span className="brand-mark" aria-hidden="true">
             <AudioLines size={18} />
           </span>
-          <b>Interview Copilot</b>
+          <b>Interview Assistant</b>
           <span className="version">v{snapshot.version}</span>
         </div>
         <div className="window-actions">

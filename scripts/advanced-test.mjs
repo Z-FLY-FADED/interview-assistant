@@ -390,9 +390,9 @@ try {
           "这里显示回答。背景仅有 4% 不透明度，下方软件的内容仍然可见。\n\n这是本地透明效果测试文本，不是 AI 生成结果。",
         );
       const composite = await app.evaluate(
-        async ({ BrowserWindow, desktopCapturer, screen, nativeImage }) => {
+        async ({ app, BrowserWindow, desktopCapturer, screen, nativeImage }) => {
           const overlay = BrowserWindow.getAllWindows().find(
-            (w) => w.getTitle() === "Interview Copilot",
+            (w) => w.getTitle() === app.name,
           );
           const b = overlay.getBounds();
           const under = new BrowserWindow({
