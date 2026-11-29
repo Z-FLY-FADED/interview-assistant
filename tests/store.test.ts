@@ -11,12 +11,13 @@ describe("SQLite 本地数据", () => {
       const wasm = resolve("node_modules/sql.js/dist/sql-wasm.wasm");
       await db.init(wasm);
       expect(db.settings().cloudEnabled).toBe(false);
+      expect(db.settings()).toMatchObject({ theme: "dark", accent: "mint" });
       const m = db.saveMaterial({
         title: "项目",
         content: "温度控制",
         kind: "简历",
       });
-      db.setSettings({ mode: "practice", opacity: 0.8 });
+      db.setSettings({ mode: "practice", opacity: 0.8, theme: "light", accent: "coral" });
       db.saveHistory(
         "问题",
         "提示词",
@@ -28,7 +29,7 @@ describe("SQLite 本地数据", () => {
       await reloaded.init(wasm);
       expect(reloaded.materials()[0].content).toBe("温度控制");
       expect(reloaded.history()[0].answer).toBe("真实已完成的答案");
-      expect(reloaded.settings().opacity).toBe(0.8);
+      expect(reloaded.settings()).toMatchObject({ opacity: 0.8, theme: "light", accent: "coral" });
       reloaded.saveMaterial({ ...m, content: "修改" });
       expect(reloaded.materials()).toHaveLength(1);
       reloaded.deleteMaterial(m.id);

@@ -1,9 +1,12 @@
 import type { Profile } from "./profile";
+import type { Accent, Theme } from "./appearance";
 export type Mode = "interview" | "practice";
 export type Page = "workspace" | "library" | "history" | "settings";
 export type AnswerStyle =
   "仅答案" | "短答" | "标准" | "详细" | "技术解释" | "口语回答" | "答案加解析";
 export interface Settings {
+  theme: Theme;
+  accent: Accent;
   mode: Mode;
   opacity: number;
   alwaysOnTop: boolean;

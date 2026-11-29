@@ -6,11 +6,13 @@ Interview Assistant is a Windows 11 desktop assistant for interview preparation 
 
 ## Install and get started
 
-The current release is **v0.2.8** for **Windows 11 x64**. The installed app appears as **Interview Copilot** on the desktop and in the Start menu. Quit the running app before upgrading. The release page includes the installer, documentation, and SHA-256 checksums. [v0.2.8 release](https://github.com/Z-FLY-FADED/interview-assistant/releases/tag/v0.2.8)
+The current release is **v0.2.9** for **Windows 11 x64**. The installed app appears as **Interview Assistant** on the desktop and in the Start menu. Quit the running app before upgrading. The release page includes the installer and SHA-256 checksums. [v0.2.9 release](https://github.com/Z-FLY-FADED/interview-assistant/releases/tag/v0.2.9)
 
-1. Download and run the installer. To verify the download, run `Get-FileHash .\Interview-Copilot-Setup-0.2.8.exe -Algorithm SHA256` from the download folder and compare the hash with the installer entry in the manifest. [Installer](https://github.com/Z-FLY-FADED/interview-assistant/releases/download/v0.2.8/Interview-Copilot-Setup-0.2.8.exe) · [Checksum manifest](https://github.com/Z-FLY-FADED/interview-assistant/releases/download/v0.2.8/checksums-0.2.8.json)
+1. Download and run the installer. To verify the download, run `Get-FileHash .\Interview-Assistant-Setup-0.2.9.exe -Algorithm SHA256` from the download folder and compare the hash with the installer entry in the manifest. [Installer](https://github.com/Z-FLY-FADED/interview-assistant/releases/download/v0.2.9/Interview-Assistant-Setup-0.2.9.exe) · [Checksum manifest](https://github.com/Z-FLY-FADED/interview-assistant/releases/download/v0.2.9/checksums-0.2.9.json)
 2. Open the app. Click **Workbench** (工作台) in the upper-right corner of the floating view or press **Ctrl+Shift+O**. In **Settings → Model and Q&A** (设置 → 模型与问答), connect the local Codex CLI or configure a compatible API service.
 3. Return to the workbench, enter a practice question, and click **Generate answer** (生成回答). After a manual answer succeeds, try screen OCR or audio transcription under **Question source** (问题来源). The bottom bar lets you pause or stop capture and answering.
+
+Open **Settings → Appearance** (设置 → 外观) to choose Dark, Light, or Follow system and a mint, blue, amber, or coral accent. The app saves your selection locally. Adjust the floating view's text color and background opacity under **Floating view and window** (悬浮与窗口).
 
 Installation, startup, and screen OCR use the bundled runtime. The Codex backend requires a signed-in Codex CLI. Local transcription requires Python and a Whisper model.
 
@@ -54,7 +56,7 @@ Move the window to an unused part of the screen if its text obscures the content
 
 In **Settings → Floating view and window** (设置 → 悬浮与窗口), **Enable background startup without icons** (启用无图标后台启动) saves preferences for starting in the background, hiding the taskbar and tray icons, and continuing after the window closes. Press **Ctrl+Shift+Space** to show or hide the window and **Ctrl+Shift+Q** to exit. The app provides a recovery entry if a shortcut conflicts. A fresh profile starts with a visible window.
 
-From the installation directory, run `& '.\Interview Copilot.exe' --show` to bring back the v0.2.8 window. For a build from the current source, run `& '.\Interview Assistant.exe' --show`. [Earlier window behavior review (Chinese)](docs/GitHub窗口行为核查-2026-10-30.md)
+From the installation directory, run `& '.\Interview Assistant.exe' --show` to bring back the window. The v0.2.8 executable is named `Interview Copilot.exe`. [Earlier window behavior review (Chinese)](docs/GitHub窗口行为核查-2026-10-30.md)
 
 ## System tray and sharing preview
 

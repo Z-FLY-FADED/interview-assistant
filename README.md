@@ -6,11 +6,13 @@ Interview Assistant 是面向 Windows 11 的桌面助手，用于面试准备和
 
 ## 安装与使用
 
-当前发布版本为 **v0.2.8**，适用于 **Windows 11 x64**。安装后可在桌面或开始菜单中找到 **Interview Copilot**。升级前先退出正在运行的旧版。安装包、说明文件和 SHA-256 清单见 [v0.2.8 发布页](https://github.com/Z-FLY-FADED/interview-assistant/releases/tag/v0.2.8)。
+当前发布版本为 **v0.2.9**，适用于 **Windows 11 x64**。安装后可在桌面或开始菜单中找到 **Interview Assistant**。升级前先退出正在运行的旧版。安装包和 SHA-256 清单见 [v0.2.9 发布页](https://github.com/Z-FLY-FADED/interview-assistant/releases/tag/v0.2.9)。
 
-1. 下载并运行 [Interview-Copilot-Setup-0.2.8.exe](https://github.com/Z-FLY-FADED/interview-assistant/releases/download/v0.2.8/Interview-Copilot-Setup-0.2.8.exe)。如需核对下载文件，在其所在目录执行 `Get-FileHash .\Interview-Copilot-Setup-0.2.8.exe -Algorithm SHA256`，将结果与 [校验清单](https://github.com/Z-FLY-FADED/interview-assistant/releases/download/v0.2.8/checksums-0.2.8.json) 中的安装包条目比较。
+1. 下载并运行 [Interview-Assistant-Setup-0.2.9.exe](https://github.com/Z-FLY-FADED/interview-assistant/releases/download/v0.2.9/Interview-Assistant-Setup-0.2.9.exe)。如需核对下载文件，在其所在目录执行 `Get-FileHash .\Interview-Assistant-Setup-0.2.9.exe -Algorithm SHA256`，将结果与 [校验清单](https://github.com/Z-FLY-FADED/interview-assistant/releases/download/v0.2.9/checksums-0.2.9.json) 中的安装包条目比较。
 2. 打开程序，点击悬浮窗右上角的「工作台」，或按 **Ctrl+Shift+O**。在「设置 → 模型与问答」连接本机 Codex CLI 或填写兼容 API 服务的配置。
 3. 回到「辅助工作台」，输入一道练习题并点击「生成回答」。手动问答验证通过后，可在「问题来源」选用屏幕 OCR 或音频转录。底栏可以暂停或停止采集和问答。
+
+在「设置 → 外观」可切换深色、浅色或跟随系统，并选择薄荷青、雾蓝、琥珀或珊瑚强调色。应用会在本机保存所选外观。悬浮窗的文字配色和背景不透明度可在「设置 → 悬浮与窗口」调整。
 
 安装、启动和屏幕 OCR 使用随包提供的运行时。本机 Codex 问答需要已登录的 Codex CLI，本地语音转录需要另行准备 Python 和 Whisper 模型。
 
@@ -54,7 +56,7 @@ API URL 可填写服务根地址、`/v1` 等完整前缀，或完整的 `/chat/c
 
 在「设置 → 悬浮与窗口」点击“启用无图标后台启动”，会保存后台启动、隐藏任务栏与托盘图标、关闭窗口后继续后台的偏好。下次打开时不弹窗、不创建托盘；普通重复打开也保持后台。按 **Ctrl+Shift+Space** 显示/隐藏界面，按 **Ctrl+Shift+Q** 完全退出。快捷键冲突时会显示恢复入口；全新数据目录默认保留可见窗口。
 
-也可在安装目录运行 `& '.\Interview Copilot.exe' --show` 找回 v0.2.8 的界面。用当前源码打包后，在安装目录运行 `& '.\Interview Assistant.exe' --show`。
+也可在安装目录运行 `& '.\Interview Assistant.exe' --show` 找回界面。v0.2.8 的程序文件名为 `Interview Copilot.exe`。
 
 [GitHub 核查记录](docs/GitHub窗口行为核查-2026-10-30.md)说明参考项目采用的窗口策略及限制，不把项目宣传当成“不可检测”证据。
 

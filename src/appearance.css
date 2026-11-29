@@ -1,0 +1,183 @@
+:root {
+  color-scheme: dark;
+
+  --ink: light-dark(#152e40, #f2f8fb);
+  --text: light-dark(#294255, #dbe9f0);
+  --muted: light-dark(#456073, #b1c5d3);
+  --disabled: light-dark(#617687, #8da2b1);
+  --canvas: light-dark(#edf3f9, #0a1826);
+  --panel: light-dark(#f5fafd, #172b3c);
+  --field: light-dark(#fcfdffe8, #091826d9);
+  --field-shadow: light-dark(#284f7017, #040e1a4d);
+  --control: light-dark(#2c567313, #d1eaff12);
+  --control-hover: light-dark(#2c567325, #d1eaff23);
+  --line: light-dark(#345d7629, #d2edff22);
+  --border: light-dark(#345d765c, #d2edff40);
+  --border-hover: light-dark(#345d7690, #d2edff66);
+  --scroll-thumb: light-dark(#52758b72, #8caec066);
+
+  --accent: light-dark(var(--accent-light), var(--accent-dark));
+  --accent-hover: color-mix(in srgb, var(--accent) 82%, light-dark(black, white));
+  --accent-ink: light-dark(#fff, #102531);
+  --accent-surface: color-mix(in srgb, var(--accent) 13%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 37%, transparent);
+  --accent-mist: color-mix(in srgb, var(--accent) 30%, var(--canvas));
+  --accent-glow: color-mix(in srgb, var(--accent) 15%, transparent);
+  --brand-shine: light-dark(#ffffff28, #ffffffa0);
+  --canvas-ribbon: light-dark(#ffffff88, #78c9db17);
+  --canvas-side: light-dark(#bed6ee, #253f66);
+  --canvas-base: light-dark(#c5d9ef, #1b385a);
+  --amber: light-dark(#7a4d06, #f3cd99);
+  --danger: light-dark(#8d2b36, #ffcfcd);
+  --danger-hover: light-dark(#752331, #ffe1dc);
+  --danger-surface: light-dark(#f9e7ea, #442f3a);
+  --danger-surface-hover: light-dark(#f5d7de, #4c3137);
+  --danger-border: light-dark(#ad435b6e, #9f667166);
+
+  --answer-surface: color-mix(in srgb, light-dark(#eff8fb, #102c38) 93%, var(--accent));
+  --glass-panel: var(--panel);
+  --glass-answer: var(--answer-surface);
+  --glass-chrome: light-dark(#edf5fa, #122535);
+  --glass-dialog: light-dark(#f6fbfe, #192e40);
+  --glass-sheen: linear-gradient(
+    146deg,
+    light-dark(#ffffff9e, #ddf4ff18),
+    light-dark(#ffffff33, #c7eaff06) 53%,
+    transparent 78%
+  );
+  --glass-edge: light-dark(#4167853b, #d2edff37);
+  --glass-highlight: inset 0 1px light-dark(#ffffffd9, #f0fbff13);
+  --glass-shadow: 0 12px 30px light-dark(#224a691f, #020c1a44), var(--glass-highlight);
+  --glass-blur: none;
+  --dialog-backdrop: light-dark(#29496561, #06101bb0);
+  --dialog-shadow: 0 24px 80px light-dark(#193f6354, #020b18b3), var(--glass-highlight);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="system"] {
+  color-scheme: light dark;
+}
+
+:root,
+.accent-swatch[data-color="mint"] {
+  --accent-light: #13665c;
+  --accent-dark: #a2eddf;
+}
+
+:root[data-accent="blue"],
+.accent-swatch[data-color="blue"] {
+  --accent-light: #215e97;
+  --accent-dark: #acd4ff;
+}
+
+:root[data-accent="amber"],
+.accent-swatch[data-color="amber"] {
+  --accent-light: #855205;
+  --accent-dark: #f5cd86;
+}
+
+:root[data-accent="coral"],
+.accent-swatch[data-color="coral"] {
+  --accent-light: #993f36;
+  --accent-dark: #ffc0b0;
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) {
+    :root {
+      --glass-panel: light-dark(#f5fbff91, #132b409e);
+      --glass-answer: color-mix(in srgb, var(--answer-surface) 76%, transparent);
+      --glass-chrome: light-dark(#f5fbff91, #0b1d2ebf);
+      --glass-dialog: light-dark(#f6fbfeeb, #152c3ee8);
+      --glass-blur: blur(18px) saturate(125%);
+    }
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  :root {
+    --glass-sheen: none;
+    --glass-shadow: none;
+    --glass-blur: none;
+    --glass-highlight: inset 0 0 transparent;
+    --field: light-dark(#fff, #101f2e);
+    --dialog-backdrop: light-dark(#d2deebf0, #06101be6);
+  }
+}
+
+.appearance-panel .section-title {
+  margin-bottom: 22px;
+}
+
+.appearance-options {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.appearance-options + .appearance-options {
+  margin-top: 20px;
+}
+
+.appearance-options legend {
+  margin-bottom: 9px;
+  padding: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.appearance-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  max-width: 540px;
+}
+
+.accent-choices {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.appearance-choices > button {
+  justify-content: flex-start;
+  min-height: 41px;
+  padding-inline: 10px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.appearance-choices > button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-surface);
+  border-color: var(--accent-border);
+  box-shadow: var(--glass-highlight);
+  font-weight: 600;
+}
+
+.accent-swatch {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  background: var(--accent-dark);
+  border: 1px solid var(--border-hover);
+  border-radius: 50%;
+}
+
+@media (max-width: 520px) {
+  .accent-choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-height: 520px) {
+  .appearance-panel .section-title {
+    margin-bottom: 14px;
+  }
+
+  .appearance-options + .appearance-options {
+    margin-top: 14px;
+  }
+}

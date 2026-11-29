@@ -20,6 +20,8 @@ it("0.1.1 数据库升级保留原文、历史、设置并备份旧文件", asyn
     old.run(
       "CREATE TABLE materials(id TEXT PRIMARY KEY,title TEXT,kind TEXT,content TEXT,updatedAt TEXT);",
     );
+    old.run("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);");
+    old.run("INSERT INTO settings VALUES ('preferences', ?)", [JSON.stringify({ compact: true })]);
     old.run("INSERT INTO materials VALUES (?,?,?,?,?)", [
       "resume",
       "简历",
@@ -31,6 +33,7 @@ it("0.1.1 数据库升级保留原文、历史、设置并备份旧文件", asyn
     writeFileSync(join(dir, "copilot.sqlite"), original);
     const store = new Store(dir);
     await store.init(wasm);
+    expect(store.settings()).toMatchObject({ compact: true, theme: "dark", accent: "mint" });
     expect(store.materials()[0].content).toBe("教育背景\n某大学硕士");
     expect(store.materials()[0].profile?.fields.education.value).toBe(
       "某大学硕士",

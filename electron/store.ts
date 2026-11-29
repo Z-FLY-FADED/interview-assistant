@@ -19,6 +19,8 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { HistoryItem, Material, Settings } from "../shared/types";
 export const defaults: Settings = {
+  theme: "dark",
+  accent: "mint",
   mode: "interview",
   opacity: 1,
   alwaysOnTop: true,

@@ -6,10 +6,12 @@ html[data-overlay="true"] #root {
 
 .usage-view {
   --overlay-ink: #f4f8f8;
-  --overlay-line: #c3d4d543;
-  --overlay-control: #c3d4d51c;
-  --overlay-hover: #c3d4d544;
+  --overlay-line: #cbebf54d;
+  --overlay-control: #cbebf51c;
+  --overlay-hover: #cbebf545;
   --overlay-error: #ffd0cc;
+  --overlay-surface: 15 18 24;
+  color-scheme: dark;
   height: 100vh;
   display: flex;
   flex-direction: column;
@@ -17,9 +19,10 @@ html[data-overlay="true"] #root {
   padding: 9px 14px 10px;
   overflow: hidden;
   color: var(--overlay-ink);
-  background: rgba(15, 18, 24, var(--overlay-fill, 0.04));
-  border: 1px solid var(--overlay-control);
-  border-radius: 8px;
+  background: rgb(var(--overlay-surface) / var(--overlay-fill, 0.04));
+  border: 1px solid var(--overlay-line);
+  border-radius: 12px;
+  box-shadow: inset 0 1px var(--overlay-control);
   text-shadow: 0 1px 3px #000b;
 }
 
@@ -29,7 +32,8 @@ html[data-overlay="true"] #root {
   --overlay-control: #1d302e13;
   --overlay-hover: #1d302e32;
   --overlay-error: #842f34;
-  background: rgba(255, 255, 255, var(--overlay-fill, 0.04));
+  --overlay-surface: 255 255 255;
+  color-scheme: light;
   text-shadow: 0 1px 3px #fffb;
 }
 
@@ -131,6 +135,7 @@ html[data-overlay="true"] #root {
   min-height: 0;
   padding: 4px 0;
   color: inherit;
+  caret-color: currentColor;
   background: transparent;
   border: 0;
   border-radius: 0;

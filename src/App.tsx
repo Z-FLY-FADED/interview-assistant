@@ -1,4 +1,5 @@
 import { CaptureAttachment } from "./CaptureAttachment";
+import { AppearancePanel } from "./AppearancePanel";
 import { PracticeSession } from "./PracticeSession";
 import { collectPracticeQuestions, parsePracticeScan, practiceReport, StablePracticeScan, type PracticeQuestion } from "../shared/practice";
 import type { SpeechResult } from "../shared/types";
@@ -8,7 +9,7 @@ import { refreshProfile } from "../shared/profile";
 import { ConnectionPanel } from "./ConnectionPanel";
 import { Dialog } from "./Dialog";
 import { UsageView } from "./UsageView";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   AudioLines,
@@ -27,6 +28,7 @@ import {
   Mic,
   Minus,
   Monitor,
+  Palette,
   PanelTop,
   Pause,
   Pin,
@@ -77,6 +79,7 @@ const pages = [
 ] as const;
 const settingsSections = [
   { id: "connection", label: "模型与问答", icon: KeyRound },
+  { id: "appearance", label: "外观", icon: Palette },
   { id: "speech", label: "语音转录", icon: Mic },
   { id: "window", label: "悬浮与窗口", icon: Layers },
   { id: "data", label: "数据与历史", icon: ShieldCheck },
@@ -187,11 +190,13 @@ export function App() {
       clearTimeout(autoTimer.current);
     };
   }, [run, refresh]);
-  useEffect(() => {
-    document.documentElement.dataset.overlay = snapshot?.settings.overlay
-      ? "true"
-      : "false";
-  }, [snapshot?.settings.overlay]);
+  const { overlay, theme, accent } = snapshot?.settings ?? {};
+  useLayoutEffect(() => {
+    const { dataset } = document.documentElement;
+    dataset.overlay = overlay ? "true" : "false";
+    dataset.theme = theme ?? "dark";
+    dataset.accent = accent ?? "mint";
+  }, [overlay, theme, accent]);
   const imageAvailable = snapshot ? canAttachImage(snapshot.settings) : false;
   useEffect(() => {
     setImageAttachment(undefined);
@@ -1652,6 +1657,12 @@ export function App() {
                     refresh={refresh}
                     onError={setError}
                     patch={patch}
+                  />
+                </div>
+                <div id="settings-appearance" hidden={settingsSection !== "appearance"}>
+                  <AppearancePanel
+                    settings={settings}
+                    onChange={(appearance) => void run(() => patch(appearance))}
                   />
                 </div>
                 <div id="settings-speech" hidden={settingsSection !== "speech"}>

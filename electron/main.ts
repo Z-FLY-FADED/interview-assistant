@@ -42,6 +42,7 @@ import { pathToFileURL } from "node:url";
 import { execFile, type ChildProcess } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
 import { Store } from "./store";
+import { isAccent, isTheme } from "../shared/appearance";
 import { analyze, questionKey, requiresFigure } from "../shared/engine";
 import {
   ApiError,
@@ -321,6 +322,14 @@ function validateSettings(data: unknown): Partial<Settings> {
   const d = data as Record<string, unknown>;
   const out: Partial<Settings> = {};
   if (!d || typeof d !== "object") throw new Error("设置参数无效");
+  if ("theme" in d) {
+    if (!isTheme(d.theme)) throw new Error("界面主题无效");
+    out.theme = d.theme;
+  }
+  if ("accent" in d) {
+    if (!isAccent(d.accent)) throw new Error("强调色无效");
+    out.accent = d.accent;
+  }
   for (const field of [
     "alwaysOnTop",
     "compact",
