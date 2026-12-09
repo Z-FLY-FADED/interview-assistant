@@ -156,12 +156,14 @@ try {
   await app.evaluate(()=> { globalThis.privacyFixture.close();globalThis.privacyFixture=undefined; });
   await page.getByRole("button",{name:"打开管理界面"}).evaluate(b=>b.click());
   await page.getByRole("button",{name:"设置",exact:true}).evaluate(b=>b.click());
+  await page.getByRole("button",{name:"悬浮与窗口",exact:true}).click();
   await check("privacy settings show actual applied state and can be disabled",async()=>{
     await page.getByLabel("从屏幕捕获中排除此窗口").click();
     await page.getByRole("status").filter({hasText:"系统已应用窗口捕获排除"}).waitFor();
     await page.getByLabel("从屏幕捕获中排除此窗口").click();
     await page.getByRole("status").filter({hasText:"窗口捕获排除未启用"}).waitFor();
   });
+  await page.getByRole("button",{name:"模型与问答",exact:true}).click();
   await page.getByLabel("API URL",{exact:true}).fill(`http://127.0.0.1:${server.address().port}/v1`);
   await page.getByRole("button",{name:"保存并连接",exact:true}).click();
   await page.getByRole("status").filter({hasText:"已连接"}).waitFor();

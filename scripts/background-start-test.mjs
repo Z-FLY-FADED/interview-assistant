@@ -34,6 +34,7 @@ const duplicate=async(args=[])=>{
 };
 try{
  const page=await app.firstWindow();
+ page.setDefaultTimeout(15000);
  await page.getByLabel("悬浮问题").waitFor({state:"attached"});
  await page.waitForTimeout(500);
  await check("silent startup never shows the native window, creates no tray, and disables the taskbar icon setting",async()=>{
@@ -94,10 +95,27 @@ try{
    assert.match(message,/不能关闭托盘/);
    await conflict.close();conflict=undefined;
  });
- await check("explicit quit exits an iconless app even when close-to-background is enabled",async()=>{
-   const closed=app.waitForEvent("close");
-   await page.evaluate(()=>window.copilot.call("window","quit")).catch(()=>{});
-   await closed;app=undefined;
+ await check("the title bar distinguishes closing to the background from quitting", async () => {
+   await page.evaluate(() => window.copilot.call("window", "show"));
+   const titlebar = page.locator(".titlebar");
+   await titlebar.getByRole("button", { name: "完全退出助手", exact: true }).waitFor();
+   await titlebar.getByRole("button", { name: "关闭窗口并继续后台运行", exact: true })
+     .evaluate(button => button.click());
+   await page.waitForFunction(async () => !(await window.copilot.call("snapshot")).desktop.visible);
+   await page.evaluate(() => window.copilot.call("window", "show"));
+   await page.getByRole("button", { name: "辅助工作台", exact: true }).evaluate(button => button.click());
+   await page.getByRole("button", { name: "近透明悬浮", exact: true }).evaluate(button => button.click());
+ });
+ await check("the floating quit button ends the process with close-to-background enabled", async () => {
+   const quit = page.locator(".usage-view")
+     .getByRole("button", { name: "完全退出助手", exact: true });
+   await quit.waitFor();
+   const child = app.process();
+   const closed = app.waitForEvent("close", { timeout: 15000 });
+   await quit.evaluate(button => button.click());
+   await closed;
+   assert.equal(child.exitCode, 0);
+   app = undefined;
  });
 }catch(error){results.push({name:"background startup suite",status:"failed",error:error.stack});throw error;}
 finally{

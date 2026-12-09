@@ -66,6 +66,27 @@ try {
       .filter({ hasText: "云端 API 请求已关闭" })
       .waitFor();
   });
+  await checks("manually pasted practice questions can be selected and analyzed locally", async () => {
+    const question = page.getByLabel("当前问题");
+    await question.fill([
+      "1. 【单选】哪个设备用于采集图像？",
+      "○ 相机",
+      "○ 扬声器",
+      "2. 哪些是文档格式？",
+      "☐ PDF",
+      "☐ DOCX",
+      "☐ PNG",
+    ].join("\n"));
+    await page.getByRole("button", { name: "整理粘贴题目", exact: true }).click();
+    const session = page.getByRole("region", { name: "本次识别记录" });
+    await session.getByRole("button", { name: /哪个设备用于采集图像/ }).waitFor();
+    assert.match(await question.inputValue(), /A\. 相机\nB\. 扬声器/);
+    await session.getByRole("button", { name: /哪些是文档格式/ }).click();
+    assert.match(await question.inputValue(), /\[多选\][\s\S]*A\. PDF\nB\. DOCX\nC\. PNG/);
+    await page.getByRole("button", { name: "本地检索", exact: true }).click();
+    await page.getByText("多选题", { exact: true }).waitFor();
+    assert.equal((await page.evaluate(() => window.copilot.call("snapshot"))).history.length, 0);
+  });
   await checks(
     "material create, edit and relevant retrieval through UI",
     async () => {
@@ -144,7 +165,7 @@ try {
       await page.getByTitle("展开窗口", { exact: true }).click();
     },
   );
-  await checks("actual screen/window capture and Windows OCR", async () => {
+  await checks("a selected window preview is cropped, recognized and analyzed locally", async () => {
     await application.evaluate(async ({ BrowserWindow }) => {
       const fixture = new BrowserWindow({
         width: 900,
@@ -159,26 +180,53 @@ try {
       await fixture.loadURL(
         "data:text/html;charset=utf-8," +
           encodeURIComponent(
-            '<html><head><title>Copilot OCR QA</title></head><body style="background:white;color:black;padding:40px;font:30px Arial"><h2>Question: What is 2 + 2?</h2><p>A. 3</p><p>B. 4</p><p>C. 5</p><p>D. 6</p></body></html>',
+            '<html><head><title>Copilot OCR QA</title><style>body{margin:0;background:white;color:black;font:30px Arial}h2{font-size:34px;margin:0 0 12px}p{margin:4px 0}</style></head><body><span style="position:absolute;left:90px;top:20px">Outside crop marker</span><main style="position:absolute;left:90px;top:125px"><h2>What is 2 + 2?</h2><p>A. 3</p><p>B. 4</p><p>C. 5</p><p>D. 6</p></main></body></html>',
           ),
       );
     });
-    await page.waitForTimeout(700);
-    const captured = await page.evaluate(async () => {
-      const sources = await window.copilot.call("sources");
-      const s = sources.find((s) => s.name.includes("Copilot OCR QA"));
-      if (!s) throw new Error("OCR fixture source missing");
-      const result = await window.copilot.call("capture-ocr", { id: s.id });
-      return result;
-    });
-    const text = captured.text;
+    await page.getByRole("button", { name: "选择屏幕", exact: true }).click();
+    await page.getByRole("dialog", { name: "选择捕获来源" })
+      .getByRole("button", { name: /Copilot OCR QA/ }).click();
+    const cropDialog = page.getByRole("dialog", { name: "设置题目区域" });
+    await cropDialog.getByAltText("题目截图").evaluate(image => image.decode());
+    const surface = await cropDialog.locator(".crop-surface").boundingBox();
+    assert.ok(surface);
+    await page.mouse.move(surface.x + surface.width * 0.05, surface.y + surface.height * 0.18);
+    await page.mouse.down();
+    await page.mouse.move(surface.x + surface.width * 0.91, surface.y + surface.height * 0.86, { steps: 8 });
+    await page.mouse.up();
+    assert.equal(await cropDialog.getByRole("button", { name: "使用选区", exact: true }).isEnabled(), true);
+    await application.evaluate(() => globalThis.qaOCRFixture.webContents.executeJavaScript(
+      'document.querySelector("h2").textContent = "What is 9 + 9?"',
+    ));
+    await cropDialog.getByRole("button", { name: "识别并分析", exact: true }).click();
+    await page.getByText("屏幕：本地分析完成 · 单选题", { exact: true }).waitFor();
+    const text = await page.getByLabel("当前问题", { exact: true }).inputValue();
+    const preview = await page.getByAltText("将发送前的本地截图预览").getAttribute("src");
+    assert.ok(preview);
     await writeFile(
       resolve(output, "ocr-capture.png"),
-      Buffer.from(captured.image.split(",")[1], "base64"),
+      Buffer.from(preview.split(",")[1], "base64"),
     );
     await writeFile(resolve(output, "ocr-result.txt"), text);
     assert.match(text, /2\s*\+\s*2/);
     assert.match(text, /B[.、]?\s*4/);
+    assert.doesNotMatch(text, /outside|9\s*\+\s*9/i);
+    assert.equal(await page.getByRole("checkbox", { name: "连续识别", exact: true }).isChecked(), false);
+  });
+  await checks("numbered questions in the same preview open separate local analyses", async () => {
+    await application.evaluate(() => globalThis.qaOCRFixture.webContents.executeJavaScript(
+      'document.querySelector("main").innerHTML = "<h2>1. What is 2 + 2?</h2><p>A. 3</p><p>B. 4</p><h2>2. Which file is a document?</h2><p>A. PDF</p><p>B. PNG</p>"',
+    ));
+    await page.getByRole("button", { name: "调整选区", exact: true }).click();
+    await page.getByRole("dialog", { name: "设置题目区域" })
+      .getByRole("button", { name: "识别并分析", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "同屏识别到 2 题" }).waitFor();
+    const records = page.getByRole("region", { name: "本次识别记录" });
+    await records.getByRole("button", { name: /第\s*1\s*题.*2\s*\+\s*2/ }).waitFor();
+    await records.getByRole("button", { name: /Which file is a document/i }).click();
+    assert.match(await page.getByLabel("当前问题", { exact: true }).inputValue(), /A\.\s*PDF/);
+    await page.locator(".answer-panel").getByText("单选题", { exact: true }).waitFor();
     await application.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()
         .find((w) => w.getTitle() === "Copilot OCR QA")

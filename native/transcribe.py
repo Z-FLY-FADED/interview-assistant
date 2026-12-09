@@ -11,6 +11,12 @@ sys.stdout.reconfigure(encoding="utf-8")
 sys.stdin.reconfigure(encoding="utf-8")
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+INTERIM_PROMPT = "普通话技术面试。Python, React, TypeScript, MATLAB, Simulink, SQL, API。"
+FINAL_PROMPT = (
+    "普通话技术面试。话题包括教育背景、工作经历、项目职责、技术方案、实施过程和项目成果。"
+    "Python、React、TypeScript、MATLAB、Simulink、SQL、API。"
+)
+FINAL_HOTWORDS = "项目经历 项目经验 项目职责 工作经历 工作内容 技术方案 解决方案 项目成果"
 for stale in Path(tempfile.gettempdir()).glob('interview-copilot-audio-*.wav'):
     try:
         if stale.stat().st_mtime < time.time()-600:
@@ -39,7 +45,15 @@ for line in sys.stdin:
         with tempfile.NamedTemporaryFile(prefix=f'interview-copilot-audio-{instance}-',suffix=".wav", delete=False) as wav:
             name = wav.name
             wav.write(base64.b64decode(job["audio"], validate=True))
-        segments, info = model.transcribe(name, beam_size=3 if job.get('final',True) else 1, vad_filter=True, condition_on_previous_text=False, initial_prompt="普通话技术面试。Python, React, TypeScript, MATLAB, Simulink, SQL, API。")
+        final = job.get("final", True)
+        segments, info = model.transcribe(
+            name,
+            beam_size=5 if final else 1,
+            vad_filter=True,
+            condition_on_previous_text=False,
+            initial_prompt=FINAL_PROMPT if final else INTERIM_PROMPT,
+            hotwords=FINAL_HOTWORDS if final else None,
+        )
         text = "".join(segment.text for segment in segments).strip()
         emit({"id": job["id"], "text": text, "language": info.language})
     except Exception as exc:

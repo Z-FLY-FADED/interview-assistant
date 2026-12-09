@@ -54,7 +54,8 @@ import {
 } from "./ai";
 import { Speech } from "./speech";
 import { LocalOCR } from "./local-ocr";
-import type { Citation, Crop, Material, Settings, Snapshot } from "../shared/types";
+import { parseNativeCaption, WindowsCaptions } from "./windows-captions";
+import type { CaptureResult, Citation, Crop, Material, NativeCaptionRead, ScreenCaptureFallback, Settings, Snapshot } from "../shared/types";
 import { validateImageAttachment } from "./image";
 import { askCodex, checkCodexLogin } from "./codex";
 import { copyVerified } from './clipboard';
@@ -82,7 +83,7 @@ let visibilityFallback = "";
 let windowWasShown = false;
 const requests = new RequestQueue();
 const cache = new Map<string, { answer: string; time: number }>();
-const ocrChildren = new Set<ChildProcess>();
+const recognitionChildren = new Set<ChildProcess>();
 let captureEpoch = 0;
 let lastScreenOCR: {
   epoch: number;
@@ -93,6 +94,7 @@ const resource = (file: string) =>
   app.isPackaged
     ? join(process.resourcesPath, file)
     : join(app.getAppPath(), file);
+const windowsCaptions = new WindowsCaptions(() => resource("native/meeting-captions.ps1"));
 const keyFile = () => join(app.getPath("userData"), "api-key.enc");
 function getKey() {
   if (!existsSync(keyFile())) return "";
@@ -255,14 +257,16 @@ function stop() {
   speech.stop();
   localOCR?.stop();
   screenGrant = "";
-  for (const c of ocrChildren) c.kill();
-  ocrChildren.clear();
+  for (const c of recognitionChildren) c.kill();
+  recognitionChildren.clear();
+  const captionStopped = windowsCaptions.stop();
   if (win && !win.isDestroyed()) {
     win.setIgnoreMouseEvents(false);
     if (store.settings().clickThrough)
       store.setSettings({ clickThrough: false });
     win.webContents.send("control", "stop");
   }
+  return captionStopped;
 }
 function updateOverlay(patch: Partial<Settings>) {
   const before = store.settings();
@@ -418,44 +422,166 @@ async function sources() {
       displayId: s.display_id,
     }));
 }
+function readTencentCaption(windowHandle?: string): Promise<NativeCaptionRead> {
+  if (process.platform !== "win32") return Promise.resolve({ status: "text-unavailable" });
+  const args = ["-NoProfile", "-NonInteractive", "-MTA", "-ExecutionPolicy", "Bypass", "-File",
+    resource("native/meeting-captions.ps1"), "-Source", "tencent"];
+  if (windowHandle) args.push("-WindowHandle", windowHandle);
+  return new Promise((resolve, reject) => {
+    const child = execFile("powershell.exe", args, {
+      windowsHide: true, timeout: 4000, maxBuffer: 32000, encoding: "utf8",
+    }, (error, stdout) => {
+      recognitionChildren.delete(child);
+      if (error) return reject(new Error("字幕控件读取失败，请重试或框选字幕区域"));
+      try { resolve(parseNativeCaption(stdout)); }
+      catch { reject(new Error("字幕控件返回格式异常，请重试或框选字幕区域")); }
+    });
+    recognitionChildren.add(child);
+  });
+}
+function cropCaptureImage(image: NativeImage, crop?: Crop) {
+  if (!crop) return image;
+  if (![crop.x, crop.y, crop.width, crop.height].every(Number.isFinite))
+    throw new Error("选区无效");
+
+  const size = image.getSize();
+  const x = Math.max(0, Math.round(crop.x));
+  const y = Math.max(0, Math.round(crop.y));
+  const width = Math.min(size.width - x, Math.round(crop.width));
+  const height = Math.min(size.height - y, Math.round(crop.height));
+  if (width < 5 || height < 5) throw new Error("选区过小或超出图像边界");
+  return image.crop({ x, y, width, height });
+}
+
+function decodeCaptureImage(data: unknown, maxLength = 35_000_000) {
+  if (typeof data !== "string" || !data.startsWith("data:image/png;base64,") || data.length > maxLength)
+    throw new Error("截图格式或大小无效");
+  const image = nativeImage.createFromDataURL(data);
+  if (image.isEmpty()) throw new Error("截图无法读取");
+  return image;
+}
+
+class CaptureUnavailable extends Error {}
+
+async function readCaptureSources(type: "screen" | "window") {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      desktopCapturer.getSources({
+        types: [type],
+        thumbnailSize: { width: 3840, height: 2160 },
+      }),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("捕获超时，请重新选择来源。")), 12000);
+      }),
+    ]);
+  } catch (error) {
+    throw new CaptureUnavailable(error instanceof Error ? error.message : "捕获来源不可读取。");
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function captureImage(id: string, crop?: Crop) {
-  const options = {
-    types: [id.startsWith("screen:") ? "screen" : "window"],
-    thumbnailSize: { width: 3840, height: 2160 },
-  } as Parameters<typeof desktopCapturer.getSources>[0];
-  const readSources = async () => {
-    let timeout: ReturnType<typeof setTimeout>;
-    try {
-      return await Promise.race([
-        desktopCapturer.getSources(options),
-        new Promise<never>((_,reject) => {timeout=setTimeout(()=>reject(new Error('捕获超时。浏览器建议选择所在屏幕，再框选题目区域；请勿最小化浏览器。')),12000);}),
-      ]);
-    } finally { clearTimeout(timeout!); }
-  };
-  let rows = await readSources();
+  const type = id.startsWith("screen:") ? "screen" : "window";
+  let rows = await readCaptureSources(type);
   let source = rows.find((s) => s.id === id);
   if (source?.thumbnail.isEmpty()) {
     await new Promise((resolve) => setTimeout(resolve, 200));
-    rows = await readSources();
+    rows = await readCaptureSources(type);
     source = rows.find((s) => s.id === id);
   }
   if (!source || source.thumbnail.isEmpty())
-    throw new Error("捕获源已关闭或不可读取，请重新选择。");
-  let image = source.thumbnail;
-  const size = image.getSize();
-  if (crop) {
-    const x = Math.max(0, Math.round(crop.x)),
-      y = Math.max(0, Math.round(crop.y));
-    const width = Math.min(size.width - x, Math.round(crop.width)),
-      height = Math.min(size.height - y, Math.round(crop.height));
-    if (width < 5 || height < 5) throw new Error("选区过小或超出图像边界");
-    image = image.crop({ x, y, width, height });
-  }
-  return image;
+    throw new CaptureUnavailable("捕获源已关闭或不可读取，请重新选择。");
+  return cropCaptureImage(source.thumbnail, crop);
 }
 async function capture(id: string, crop?: Crop) {
   const image = await captureImage(id, crop);
   return { image: image.toDataURL(), ...image.getSize() };
+}
+
+function windowMonitorCenter(id: string): Promise<{ x: number; y: number } | undefined> {
+  const handle = /^window:(\d{1,19}):[01]$/.exec(id)?.[1];
+  if (process.platform !== "win32" || !handle) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", resource("native/window-monitor.ps1"), handle],
+      { windowsHide: true, timeout: 3500, maxBuffer: 2048, encoding: "utf8" },
+      (error, output) => {
+        if (!error && output.trim()) {
+          try {
+            const { x, y } = JSON.parse(output);
+            if (Number.isFinite(x) && Number.isFinite(y)) return resolve({ x, y });
+          } catch {}
+        }
+        resolve(undefined);
+      },
+    );
+  });
+}
+
+async function withScreenFallback<T>(
+  id: string,
+  options: { windowFallback?: boolean; displayId?: string },
+  read: () => Promise<T>,
+): Promise<CaptureResult<T>> {
+  const epoch = captureEpoch;
+  try {
+    return await read();
+  } catch (error) {
+    if (!options.windowFallback || !id.startsWith("window:") || !(error instanceof CaptureUnavailable)) throw error;
+    if (paused || epoch !== captureEpoch) throw new Error("识别已取消");
+  }
+
+  const displays = screen.getAllDisplays();
+  const center = displays.length > 1 ? await windowMonitorCenter(id) : undefined;
+  if (paused || epoch !== captureEpoch) throw new Error("识别已取消");
+  const display = center
+    ? screen.getDisplayNearestPoint(screen.screenToDipPoint(center))
+    : displays.find((item) => String(item.id) === options.displayId) ?? screen.getPrimaryDisplay();
+  const rows = await readCaptureSources("screen");
+  if (paused || epoch !== captureEpoch) throw new Error("识别已取消");
+  const source = rows.find((item) => item.display_id === String(display.id)) ?? rows[0];
+  if (!source || source.thumbnail.isEmpty()) {
+    throw new Error("窗口抓取失败，屏幕预览也无法读取，请重新选择屏幕。");
+  }
+  const fallback: ScreenCaptureFallback = {
+    fallback: {
+      source: { id: source.id, name: source.name, thumbnail: "", displayId: source.display_id },
+      frame: { image: source.thumbnail.toDataURL(), ...source.thumbnail.getSize() },
+    },
+  };
+  return fallback;
+}
+async function openQuestionImage() {
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: "导入题目图片",
+    properties: ["openFile"],
+    filters: [{ name: "PNG 和 JPEG 图片", extensions: ["png", "jpg", "jpeg"] }],
+  });
+  const [file] = filePaths;
+  if (canceled || !file) return;
+
+  const info = await stat(file);
+  if (!info.isFile() || ![".png", ".jpg", ".jpeg"].includes(extname(file).toLowerCase()))
+    throw new Error("请选择 PNG 或 JPEG 图片");
+  if (info.size > 25_000_000) throw new Error("图片不能超过 25 MB");
+  const image = nativeImage.createFromBuffer(await readFile(file));
+  if (image.isEmpty()) throw new Error("图片无法读取，请重新选择文件");
+
+  const { width, height } = image.getSize();
+  const scale = Math.min(
+    1,
+    3840 / Math.max(width, height),
+    Math.sqrt((3840 * 2160) / (width * height)),
+  );
+  const preview = scale === 1 ? image : image.resize({
+    width: Math.max(1, Math.floor(width * scale)),
+    height: Math.max(1, Math.floor(height * scale)),
+    quality: "best",
+  });
+  return { image: preview.toDataURL(), ...preview.getSize() };
 }
 async function ocr(ocrImage: NativeImage) {
   const epoch = captureEpoch;
@@ -490,7 +616,7 @@ async function ocr(ocrImage: NativeImage) {
             encoding: "utf8",
           },
           (err, stdout, stderr) => {
-            ocrChildren.delete(c);
+            recognitionChildren.delete(c);
             if (err)
               return reject(
                 new Error(
@@ -505,7 +631,7 @@ async function ocr(ocrImage: NativeImage) {
             }
           },
         );
-        ocrChildren.add(c);
+        recognitionChildren.add(c);
       },
     ).catch(() => undefined);
     if (epoch !== captureEpoch || paused) throw new Error("OCR 已取消");
@@ -637,11 +763,11 @@ async function handle(method: string, data: unknown): Promise<unknown> {
       requests.cancel();
       speech.stop();
       localOCR.stop();
-      for (const c of ocrChildren) c.kill();
-      return;
+      for (const c of recognitionChildren) c.kill();
+      return windowsCaptions.stop();
     case "stop":
       paused = false;
-      stop();
+      await stop();
       refreshTray();
       return;
     case "copy":
@@ -976,33 +1102,56 @@ async function handle(method: string, data: unknown): Promise<unknown> {
     case "capture":
       if (paused) throw new Error("任务已暂停");
       if (typeof d?.id !== "string") throw new Error("请选择屏幕或窗口");
-      return capture(d.id, d.crop);
-    case "ocr": {
+      return withScreenFallback(d.id, d, () => capture(d.id, d.crop));
+    case "native-caption": {
       if (paused) throw new Error("任务已暂停");
-      const image = String(d);
-      if (!image.startsWith("data:image/png;base64,") || image.length > 35_000_000)
-        throw new Error("截图格式或大小无效");
-      return ocr(nativeImage.createFromDataURL(image));
+      if (d?.source !== "tencent" && d?.source !== "windows") throw new Error("请选择字幕来源");
+      const handle = d.windowHandle;
+      if (handle !== undefined && (typeof handle !== "string" || !/^[1-9][0-9]{0,15}$/.test(handle)))
+        throw new Error("字幕窗口无效，请重新选择");
+      const epoch = captureEpoch;
+      const result = await (d.source === "windows" && process.platform === "win32"
+        ? windowsCaptions.read() : readTencentCaption(handle));
+      if (epoch !== captureEpoch) throw new Error("字幕读取已取消");
+      return result;
     }
+    case "native-caption-stop":
+      return windowsCaptions.stop();
+    case "open-question-image":
+      if (paused) throw new Error("任务已暂停");
+      return openQuestionImage();
+    case "ocr":
+      if (paused) throw new Error("任务已暂停");
+      return ocr(decodeCaptureImage(d));
     case "capture-ocr": {
       if (paused) throw new Error("任务已暂停");
-      if (typeof d?.id !== "string") throw new Error("请选择屏幕或窗口");
+      const id = typeof d?.id === "string" ? d.id : "";
+      if (!id && d?.preview === undefined) throw new Error("请选择屏幕、窗口或题目图片");
+      const captions = d?.captions === true;
+      if (captions && (!id.startsWith("screen:") || !d.crop || d.preview !== undefined))
+        throw new Error("请框选会议字幕区域");
       const epoch = captureEpoch;
-      const image = await captureImage(d.id, d.crop);
+      const image = d.preview === undefined
+        ? await withScreenFallback(id, d, () => captureImage(id, d.crop))
+        : cropCaptureImage(decodeCaptureImage(d.preview, 50_000_000), d.crop);
       if (epoch !== captureEpoch) throw new Error("识别已取消");
+      if ("fallback" in image) return image;
       const size = image.getSize();
-      const frameKey = createHash("sha256")
-        .update(`${d.id}:${size.width}x${size.height}:`)
+      const frameKey = !id ? "" : createHash("sha256")
+        .update(`${captions ? "captions:" : ""}${id}:${size.width}x${size.height}:`)
         .update(image.toBitmap())
         .digest("hex");
-      const cached = d.reuse === true && lastScreenOCR?.epoch === epoch && lastScreenOCR.frameKey === frameKey
+      const cached = id && d.reuse === true && lastScreenOCR?.epoch === epoch && lastScreenOCR.frameKey === frameKey
         ? lastScreenOCR.result : undefined;
-      const result = cached ?? await ocr(image);
+      const ocrInput = (!id || captions) && Math.max(size.width, size.height) <= 1000
+        ? image.resize({ width: size.width * 2, height: size.height * 2, quality: "best" })
+        : image;
+      const result = cached ?? await ocr(ocrInput);
       if (epoch !== captureEpoch) throw new Error("识别已取消");
-      if (result.text.trim()) lastScreenOCR = { epoch, frameKey, result };
+      if (id && (captions || result.text.trim())) lastScreenOCR = { epoch, frameKey, result };
       return {
         ...result, ...size, frameKey, reused: Boolean(cached),
-        ...(d.includeImage === false ? {} : { image: image.toDataURL() }),
+        ...(captions || d.includeImage === false ? {} : { image: image.toDataURL() }),
       };
     }
     case "audio-grant":
@@ -1339,5 +1488,6 @@ app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   speech?.stop();
   localOCR?.stop();
+  void windowsCaptions.stop();
   requests.cancel();
 });

@@ -12,16 +12,18 @@ export function CaptureAttachment({
   attached?: Capture;
   enabled: boolean;
   disabled: boolean;
-  onCapture: () => void;
+  onCapture?: () => void;
   onAttach: () => void;
   onRemove: () => void;
 }) {
   return (
     <div className="capture-attachment">
       <div className="button-row">
-        <button disabled={disabled} onClick={onCapture}>
-          截取图片预览
-        </button>
+        {onCapture && (
+          <button disabled={disabled} onClick={onCapture}>
+            截取图片预览
+          </button>
+        )}
         {screenshot && (
           <button disabled={disabled || !enabled} onClick={onAttach}>
             确认附图到下一次手动提问

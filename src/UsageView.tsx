@@ -17,6 +17,8 @@ export function UsageView({
   background,
   textColor,
   onManage,
+  onQuit,
+  quitHint,
 }: {
   partialText?: string;
   question: string;
@@ -32,6 +34,8 @@ export function UsageView({
   background: number;
   textColor: "light" | "dark";
   onManage: () => void;
+  onQuit: () => void;
+  quitHint: string;
 }) {
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -67,6 +71,9 @@ export function UsageView({
             onClick={onManage}
           >
             工作台 <ArrowUpRight size={13} aria-hidden="true" />
+          </button>
+          <button type="button" title={quitHint} onClick={onQuit}>
+            完全退出助手
           </button>
         </header>
         <textarea

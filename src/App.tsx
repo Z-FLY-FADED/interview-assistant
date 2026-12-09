@@ -1,7 +1,14 @@
 import { CaptureAttachment } from "./CaptureAttachment";
 import { AppearancePanel } from "./AppearancePanel";
 import { PracticeSession } from "./PracticeSession";
-import { collectPracticeQuestions, parsePracticeScan, practiceReport, StablePracticeScan, type PracticeQuestion } from "../shared/practice";
+import {
+  collectPracticeQuestions,
+  parseFormPracticeQuestions,
+  parsePracticeScan,
+  practiceReport,
+  StablePracticeScan,
+  type PracticeQuestion,
+} from "../shared/practice";
 import type { SpeechResult } from "../shared/types";
 import { CitedAnswer } from "./CitedAnswer";
 import { ProfileEditor } from "./ProfileEditor";
@@ -34,6 +41,7 @@ import {
   Pin,
   Play,
   Plus,
+  Power,
   RefreshCw,
   ScanLine,
   Settings2,
@@ -48,10 +56,14 @@ import type {
   Analysis,
   AnswerStyle,
   Capture,
+  CaptureResult,
   Citation,
   Crop,
   Material,
+  NativeCaptionApp,
+  NativeCaptionRead,
   Page,
+  ScreenCaptureFallback,
   Settings,
   Snapshot,
   Source,
@@ -59,9 +71,30 @@ import type {
 import { isQuestion, questionKey, requiresFigure } from "../shared/engine";
 import { canAsk, canAttachImage, usesSearchFast } from "../shared/connection";
 import { missingOptionLabels, optionLabels } from "../shared/ocr";
+import { mergeCaption, normalizeCaption, type CaptionLine } from "../shared/captions";
 import { AudioCapture } from "./audio";
 const api = <T,>(method: string, data?: unknown) =>
   window.copilot.call<T>(method, data);
+const captureSource = (source: Source, crop?: Crop) =>
+  api<CaptureResult<Capture>>("capture", {
+    id: source.id,
+    displayId: source.displayId,
+    crop,
+    windowFallback: true,
+  });
+const nativeCaptionLabels: Record<NativeCaptionApp, string> = {
+  tencent: "腾讯会议原文",
+  windows: "Windows 实时字幕",
+};
+function captionSourceHint(source: NativeCaptionApp, status: NativeCaptionRead["status"]) {
+  if (status === "multiple-windows") return "检测到多个字幕窗口。请选择下方屏幕并框选当前字幕。";
+  if (status === "cannot-hide") return "系统字幕栏未能收起。请关闭系统字幕窗口后，在助手里重新开启。";
+  if (source === "windows") return status === "window-missing"
+    ? "无法启动 Windows 实时字幕。请按 Win+Ctrl+L 检查系统字幕是否可用。"
+    : "请在 Windows 实时字幕窗口完成首次设置，再回到助手开启字幕。";
+  if (status === "window-missing") return "请先打开腾讯会议的会中窗口，再开启字幕。";
+  return "当前读不到腾讯会议字幕原文。请确认会中字幕已开启，或在下方选择屏幕框选可见字幕。";
+}
 const styles: AnswerStyle[] = [
   "仅答案",
   "短答",
@@ -86,7 +119,21 @@ const settingsSections = [
 ] as const;
 type SettingsSection = (typeof settingsSections)[number]["id"];
 type ActiveAudio = { kind: "microphone" | "system"; sourceId: string };
+type CapturePicker = "ocr" | "audio" | "caption";
+type Transcript = { text: string; source: string; time: string };
+type NativeCaptionSource = { kind: "native"; source: NativeCaptionApp; windowHandle: string };
+type CaptionMode = NativeCaptionSource | { kind: "region" };
 type PracticeStatus = "idle" | "active" | "ended";
+type OCRPreview = { image: string; crop?: Crop } & (
+  | { kind: "screen" }
+  | { kind: "file"; generateAnswer: boolean }
+);
+type OCRCapture = Omit<Capture, "image"> & {
+  image?: string;
+  text: string;
+  language: string;
+  frameKey: string;
+};
 export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [page, setPage] = useState<Page>("workspace");
@@ -104,9 +151,9 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [requestState, setRequestState] = useState("待命");
   const [paused, setPaused] = useState(false);
-  const [transcripts, setTranscripts] = useState<
-    { text: string; source: string; time: string }[]
-  >([]);
+  const [transcripts, setTranscripts] = useState<Transcript[]>([]);
+  const [captionPreview, setCaptionPreview] = useState("");
+  const lastCaption = useRef<(CaptionLine & { entry: Transcript; seenAt: number }) | undefined>(undefined);
   const [audioState, setAudioState] = useState("未采集");
   const [partialSpeech, setPartialSpeech] = useState<SpeechResult>();
   const confirmedUtterances = useRef(new Set<string>());
@@ -115,11 +162,14 @@ export function App() {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [device, setDevice] = useState("");
   const [sources, setSources] = useState<Source[]>([]);
-  const [sourceModal, setSourceModal] = useState<"ocr" | "audio" | null>(null);
+  const [sourceModal, setSourceModal] = useState<CapturePicker | null>(null);
   const [sourceSelecting, setSourceSelecting] = useState(false);
   const [source, setSource] = useState<Source>();
+  const [captionMode, setCaptionMode] = useState<CaptionMode>();
   const [captureConfirmed, setCaptureConfirmed] = useState(false);
-  const [frame, setFrame] = useState<Capture>();
+  const [frame, setFrame] = useState<Capture & { requiresSelection?: boolean }>();
+  const [questionImage, setQuestionImage] = useState<Capture>();
+  const [openingQuestionImage, setOpeningQuestionImage] = useState(false);
   const [crop, setCrop] = useState<Crop>();
   const [screenshot, setScreenshot] = useState<Capture>();
   const [imageAttachment, setImageAttachment] = useState<Capture>();
@@ -157,6 +207,7 @@ export function App() {
     busy,
     question,
     source,
+    captionMode,
     crop,
     imageAttachment,
   });
@@ -166,6 +217,7 @@ export function App() {
     busy,
     question,
     source,
+    captionMode,
     crop,
     imageAttachment,
   };
@@ -208,10 +260,28 @@ export function App() {
     practiceRef.current = next;
     setPracticeQuestions(next);
   }
-  function recordQuestion(text: string) {
+  function recordQuestion(text: string, replaces?: string) {
     if (stateRef.current.snapshot?.settings.mode !== "practice") return;
     if (practiceRef.current.some(q => questionKey(q.text) === questionKey(text))) return;
-    updatePractice(collectPracticeQuestions(practiceRef.current, parsePracticeScan(text).questions));
+    const previousKey = replaces ? questionKey(replaces) : "";
+    const previous = previousKey
+      ? practiceRef.current.filter(q => q.status !== "recorded" || questionKey(q.text) !== previousKey)
+      : practiceRef.current;
+    updatePractice(collectPracticeQuestions(previous, parsePracticeScan(text).questions));
+  }
+  function organizePastedQuestions() {
+    const incoming = parseFormPracticeQuestions(question);
+    const first = incoming[0];
+    if (!first) return;
+
+    const existing = new Set(practiceRef.current.map(item => questionKey(item.text)));
+    const added = incoming.filter(item => !existing.has(questionKey(item.text)));
+    if (added.length) {
+      updatePractice(collectPracticeQuestions(practiceRef.current, added, true));
+    }
+    changeQuestion(first.text);
+    setError("");
+    setNotice(added.length ? `已收录 ${added.length} 道练习题` : "题目已在本次记录中");
   }
   function markPractice(text: string, patch: Partial<PracticeQuestion>) {
     updatePractice(practiceRef.current.map(q => questionKey(q.text) === questionKey(text) ? {...q, ...patch} : q));
@@ -366,10 +436,14 @@ export function App() {
     if (confirmed) submit();
     else autoTimer.current = setTimeout(submit, 350);
   }
-  async function prepare() {
-    const result = await api<Analysis>("analyze", { question });
+  async function analyzeQuestion(text: string, epoch = ocrEpoch.current) {
+    const result = await api<Analysis>("analyze", { question: text });
+    if (epoch !== ocrEpoch.current || stateRef.current.question !== text) return;
     setAnalysis(result);
-    setNotice("已在本地提取题型并检索相关资料");
+    return result;
+  }
+  async function prepare(text = stateRef.current.question) {
+    if (await analyzeQuestion(text)) setNotice("已在本地提取题型并检索相关资料");
   }
   async function startAudio(kind: "microphone" | "system", sourceId = "") {
     if (stopPending.current) return;
@@ -472,6 +546,7 @@ export function App() {
     setPracticeStatus((status) => (status === "active" ? "ended" : status));
     audioEpoch.current++;
     setPartialSpeech(undefined);
+    setCaptionPreview("");
     ocrEpoch.current++;
     requestId.current = "";
     clearTimeout(autoTimer.current);
@@ -519,11 +594,18 @@ export function App() {
     stableScan.current.reset();
     clearTimeout(autoTimer.current);
     setScreenBusy(false);
+    setCaptionPreview("");
   }
   function setContinuousRecognition(enabled: boolean) {
+    if (enabled && captionMode?.kind === "region" && !crop) return;
     resetScreenScan();
     setScreenActive(enabled);
-    setScreenState(enabled ? "准备连续识别…" : "连续识别已停止");
+    if (!enabled && captionMode?.kind === "native" && captionMode.source === "windows") {
+      void run(() => api("native-caption-stop"));
+    }
+    setScreenState(captionMode
+      ? enabled ? "等待会议字幕" : "字幕收录已停止"
+      : enabled ? "准备连续识别…" : "连续识别已停止");
   }
   function startPractice() {
     if (stopPending.current || paused || practiceStatus === "active" || screenActive || busy) {
@@ -531,7 +613,7 @@ export function App() {
     }
     setError("");
     setPracticeStatus("active");
-    if (source && captureConfirmed) setContinuousRecognition(true);
+    if (source && captureConfirmed && !captionMode) setContinuousRecognition(true);
   }
   async function endPractice() {
     await stopAll();
@@ -548,6 +630,7 @@ export function App() {
       resumedAudio.current = audioActive;
       const epoch = ++audioEpoch.current;
       setPartialSpeech(undefined);
+      setCaptionPreview("");
       ocrEpoch.current++;
       requestId.current = "";
       clearTimeout(autoTimer.current);
@@ -566,6 +649,9 @@ export function App() {
       const epoch = audioEpoch.current;
       await api("pause", false);
       if (epoch !== audioEpoch.current) return;
+      const caption = stateRef.current.captionMode;
+      if (screenActive && caption?.kind === "native" && caption.source === "windows")
+        setScreenState("正在连接 Windows 实时字幕…");
       setPaused(false);
       stateRef.current.paused = false;
       setAudioState("未采集");
@@ -594,21 +680,24 @@ export function App() {
       }),
     [refresh, ask, run, paused, audioActive],
   );
-  async function openSources(kind: "ocr" | "audio") {
+  async function openSources(kind: CapturePicker) {
     if (stopPending.current) return;
-    if (kind === "ocr") {
-      ocrEpoch.current++;
-      clearTimeout(autoTimer.current);
+    if (kind !== "audio") {
+      resetScreenScan();
       setScreenActive(false);
-      setScreenBusy(false);
       setScreenState("请选择捕获来源");
+      if (stateRef.current.captionMode?.kind === "native") await api("native-caption-stop");
     }
-    const epoch = kind === "ocr" ? ocrEpoch : audioEpoch;
+    const epoch = kind === "audio" ? audioEpoch : ocrEpoch;
     const before = epoch.current;
+    if (kind === "caption") {
+      setSources([]);
+      setSourceModal(kind);
+    }
     const available = await api<Source[]>("sources");
     if (before !== epoch.current) return;
     setSources(available);
-    setSourceModal(kind);
+    if (kind !== "caption") setSourceModal(kind);
   }
   async function chooseSource(item: Source) {
     if (sourceModal === "audio") {
@@ -624,56 +713,205 @@ export function App() {
     setScreenBusy(false);
     setSourceSelecting(true);
     try {
-      const selectedFrame = await api<Capture>("capture", { id: item.id });
+      const selectedFrame = await captureSource(item);
       if (epoch !== ocrEpoch.current) return;
-      setSource(item);
-      setCaptureConfirmed(false);
-      stateRef.current.source = item;
-      stateRef.current.crop = undefined;
-      stateRef.current.imageAttachment = undefined;
-      setScreenshot(undefined);
-      setImageAttachment(undefined);
-      setCrop(undefined);
-      setFrame(selectedFrame);
-      setSourceModal(null);
-      setScreenState("已选来源 · 等待识别");
+      if ("fallback" in selectedFrame) showScreenFallback(selectedFrame);
+      else showCaptureFrame(item, selectedFrame, false, sourceModal === "caption");
     } catch (error) {
       if (epoch === ocrEpoch.current) throw error;
     } finally { setSourceSelecting(false); }
+  }
+  async function chooseNativeCaption(provider: NativeCaptionApp) {
+    const epoch = ocrEpoch.current;
+    setSourceSelecting(true);
+    try {
+      const result = await api<NativeCaptionRead>("native-caption", { source: provider });
+      if (epoch !== ocrEpoch.current) return;
+      if (result.status !== "ready") throw new Error(captionSourceHint(provider, result.status));
+      const previous = stateRef.current.captionMode;
+      if (previous?.kind !== "native" || previous.source !== provider || previous.windowHandle !== result.windowHandle)
+        lastCaption.current = undefined;
+      const mode: NativeCaptionSource = { kind: "native", source: provider, windowHandle: result.windowHandle };
+      setCaptionMode(mode);
+      setSource(undefined);
+      setCaptureConfirmed(false);
+      setCrop(undefined);
+      setFrame(undefined);
+      setScreenshot(undefined);
+      setImageAttachment(undefined);
+      Object.assign(stateRef.current, { captionMode: mode, source: undefined, crop: undefined, imageAttachment: undefined });
+      setSourceModal(null);
+      collectCaption(result.text, nativeCaptionLabels[provider], false);
+      setScreenActive(true);
+    } catch (error) {
+      if (epoch === ocrEpoch.current) throw error;
+    } finally { setSourceSelecting(false); }
+  }
+  function showCaptureFrame(item: Source, preview: Capture, requiresSelection = false, captions = false) {
+    const mode: CaptionMode | undefined = captions ? { kind: "region" } : undefined;
+    if (item.id !== stateRef.current.source?.id || mode?.kind !== stateRef.current.captionMode?.kind)
+      lastCaption.current = undefined;
+    setSource(item);
+    setCaptionMode(mode);
+    setCaptureConfirmed(false);
+    stateRef.current.source = item;
+    stateRef.current.captionMode = mode;
+    stateRef.current.crop = undefined;
+    stateRef.current.imageAttachment = undefined;
+    setScreenshot(undefined);
+    setImageAttachment(undefined);
+    setCrop(undefined);
+    setFrame({ ...preview, requiresSelection });
+    setSourceModal(null);
+    setScreenState(captions ? "已选屏幕 · 等待框选字幕" :
+      requiresSelection ? `已切换到 ${item.name} · 等待框选` : "已选来源 · 等待识别");
+  }
+  function showScreenFallback({ fallback }: ScreenCaptureFallback) {
+    resetScreenScan();
+    lastVisualFrame.current = "";
+    setScreenActive(false);
+    setError("");
+    showCaptureFrame(fallback.source, fallback.frame, true);
+  }
+  function dismissCaptureFrame() {
+    if (frame?.requiresSelection || (captionMode && !captureConfirmed)) {
+      setSource(undefined);
+      stateRef.current.source = undefined;
+      setScreenState("未采集");
+    } else if (captionMode) {
+      setScreenState("字幕收录已停止");
+    }
+    setFrame(undefined);
+  }
+  async function adjustCaptureSelection(item: Source) {
+    if (captionMode) {
+      resetScreenScan();
+      setScreenActive(false);
+      setScreenState("等待调整字幕区");
+    }
+    const epoch = ocrEpoch.current;
+    const preview = await captureSource(item);
+    if (epoch !== ocrEpoch.current) return;
+    if ("fallback" in preview) showScreenFallback(preview);
+    else setFrame(preview);
   }
   async function capturePreview() {
     const current = stateRef.current;
     if (!current.source || current.paused)
       throw new Error("请先选择屏幕，并确保任务未暂停");
     const epoch = ocrEpoch.current;
-    const next = await api<Capture>("capture", {
-      id: current.source.id,
-      crop: current.crop,
-    });
-    if (epoch === ocrEpoch.current) {
-      setScreenshot(next);
-      setImageAttachment(undefined);
-      stateRef.current.imageAttachment = undefined;
+    const next = await captureSource(current.source, current.crop);
+    if (epoch !== ocrEpoch.current) return;
+    if ("fallback" in next) {
+      showScreenFallback(next);
+      return;
+    }
+    setScreenshot(next);
+    setImageAttachment(undefined);
+    stateRef.current.imageAttachment = undefined;
+  }
+  async function importQuestionImage() {
+    const epoch = ocrEpoch.current;
+    setOpeningQuestionImage(true);
+    try {
+      const image = await api<Capture | undefined>("open-question-image");
+      if (!image || epoch !== ocrEpoch.current) return;
+      resetScreenScan();
+      setScreenActive(false);
+      if (stateRef.current.captionMode?.kind === "native") await api("native-caption-stop");
+      setQuestionImage(image);
+    } finally {
+      setOpeningQuestionImage(false);
     }
   }
-  async function performOCR(continuous = false) {
+  function applyQuestionImage(value: Crop | undefined, generateAnswer: boolean) {
+    if (!questionImage) return;
+    resetScreenScan();
+    stateRef.current.imageAttachment = undefined;
+    setScreenshot(undefined);
+    setImageAttachment(undefined);
+    setQuestionImage(undefined);
+    void run(() => performOCR(false, { kind: "file", image: questionImage.image, crop: value, generateAnswer }));
+  }
+  function collectCaption(raw: string, label: string, fromImage: boolean) {
+    const text = normalizeCaption(raw, fromImage);
+    if (!fromImage) setCaptionPreview(text);
+    if (!/[\p{L}\p{N}]/u.test(text)) {
+      stableScan.current.reset();
+      setScreenState(`等待${label}`);
+      return "waiting";
+    }
+    if (!stableScan.current.observe(text)) {
+      setScreenState(`正在读取${label}`);
+      return "pending";
+    }
+    setScreenState(`${label}收录中`);
+    const previous = lastCaption.current;
+    const now = performance.now();
+    const change = mergeCaption(previous, text, previous !== undefined && now - previous.seenAt < 4500);
+    if (!change) {
+      if (previous) previous.seenAt = now;
+      return "ready";
+    }
+
+    const revised = change.update ? previous?.entry : undefined;
+    const entry: Transcript = {
+      text: change.text,
+      source: label,
+      time: revised?.time ?? new Date().toLocaleTimeString("zh-CN", { hour12: false }),
+    };
+    lastCaption.current = { text: change.text, frame: change.frame, entry, seenAt: now };
+    setTranscripts((entries) => {
+      const index = revised ? entries.indexOf(revised) : -1;
+      return index < 0 ? [...entries.slice(-39), entry] : entries.map((line, i) => i === index ? entry : line);
+    });
+    if (isQuestion(entry.text)) {
+      changeQuestion(entry.text);
+      recordQuestion(entry.text, revised?.text);
+      autoQuestion(entry.text);
+    }
+    return "ready";
+  }
+  async function performOCR(continuous = false, preview?: OCRPreview) {
     if (stopPending.current || stateRef.current.paused) return;
-    const { source, crop } = stateRef.current;
-    if (!source) throw new Error("请先选择屏幕或窗口");
+    const { source, crop, question: initialQuestion } = stateRef.current;
+    const captions = stateRef.current.captionMode?.kind === "region" && !preview;
+    if (!source && !preview) throw new Error("请先选择屏幕、窗口或题目图片");
+    if (captions && !crop) throw new Error("请先框选会议字幕");
     const epoch = ocrEpoch.current;
-    const attachImage = autoVisionRef.current;
+    const attachImage = !captions && preview?.kind !== "file" && autoVisionRef.current;
     setScreenBusy(true);
-    setScreenState("本地 OCR 中…");
+    if (!captions) setScreenState("本地 OCR 中…");
     try {
-      const result = await api<Omit<Capture, "image"> & { image?: string; text: string; language: string; frameKey: string }>(
+      const result = await api<CaptureResult<OCRCapture>>(
         "capture-ocr",
-        { id: source.id, crop, reuse: continuous, includeImage: !continuous || attachImage },
+        {
+          id: preview?.kind === "file" ? undefined : source?.id,
+          displayId: source?.displayId,
+          windowFallback: !preview && !captions,
+          crop: preview ? preview.crop : crop,
+          preview: preview?.image,
+          reuse: continuous,
+          captions,
+          includeImage: !captions && (!continuous || attachImage),
+        },
       );
       if (epoch !== ocrEpoch.current) return;
+      if ("fallback" in result) {
+        showScreenFallback(result);
+        return;
+      }
+      if (captions) return collectCaption(result.text, "会议字幕", true);
+      if (preview && stateRef.current.question !== initialQuestion) {
+        setScreenState("已保留编辑的题目 · 可重新识别");
+        return;
+      }
       if (continuous && attachImage !== autoVisionRef.current) return "pending";
       const image = result.image ? { image: result.image, width: result.width, height: result.height } : undefined;
       const practice = stateRef.current.snapshot?.settings.mode === "practice";
-      const scan = practice ? parsePracticeScan(result.text) : {completed:false,questions:result.text.trim() ? [{text:result.text}] : []};
+      const scan = practice
+        ? parsePracticeScan(result.text, { formLayout: !continuous })
+        : { completed: false, questions: result.text.trim() ? [{ text: result.text }] : [] };
       if (scan.completed) {
         await stopAll();
         setPracticeStatus("ended");
@@ -695,7 +933,7 @@ export function App() {
       if (scan.questions.length > 1) {
         clearTimeout(autoTimer.current);
         changeQuestion("");
-        setError(`同屏识别到 ${scan.questions.length} 题，已分别收录。请在本次识别记录中选择一题；不会将多题混在一次自动回答中。`);
+        setError(`同屏识别到 ${scan.questions.length} 题，已分别收录。请在本次识别记录中选择一题查看分析。`);
         setScreenState(stable ? "多题已收录 · 请选择" : "等待画面稳定");
         return stable ? "ready" : "pending";
       }
@@ -712,22 +950,73 @@ export function App() {
         markPractice(nextText, {status:"recorded",answer:""});
       }
       const textChanged = questionKey(nextText) !== questionKey(stateRef.current.question);
-      if (visualChanged || textChanged) changeQuestion(nextText, visualChanged);
+      if (!continuous || visualChanged || textChanged) changeQuestion(nextText, visualChanged);
       if (!continuous) setScreenshot(image);
       setScreenState(!stable ? "等待两次画面稳定 · 选区应避开计时器" :
         continuous && !looksLikeQuestion ? "未确认题干 · 请核对选区" : `本地 OCR · ${result.language}`);
       if (continuous && stable && looksLikeQuestion) autoQuestion(nextText, attachImage ? image : undefined, true);
       if (!continuous || textChanged) {
-        const nextAnalysis = await api<Analysis>("analyze", { question: nextText });
-        if (epoch === ocrEpoch.current && questionKey(stateRef.current.question) === questionKey(nextText)) setAnalysis(nextAnalysis);
+        const nextAnalysis = await analyzeQuestion(nextText, epoch);
+        if (!continuous && nextAnalysis) setScreenState(`本地分析完成 · ${nextAnalysis.type}`);
+        if (preview?.kind === "file" && preview.generateAnswer && nextAnalysis) {
+          const incompleteChoices = (nextAnalysis.type === "单选题" || nextAnalysis.type === "多选题") &&
+            (optionLabels(nextText).length < 2 || missingOptionLabels(nextText).length > 0);
+          if (requiresFigure(nextText)) {
+            setNotice("请核对题干并确认附图，再生成回答");
+          } else if (!looksLikeQuestion || incompleteChoices) {
+            setNotice("请核对识别出的题干和选项，再生成回答");
+          } else if (stateRef.current.snapshot?.settings.mode === "practice") {
+            await ask(nextText);
+          }
+        }
       }
       return stable ? "ready" : "pending";
     } catch (error) {
-      if (epoch === ocrEpoch.current)
-        setScreenState("识别失败 · 请检查来源与选区");
+      if (epoch !== ocrEpoch.current) return;
+      setScreenState("识别失败 · 请检查来源与选区");
       throw error;
     } finally {
       if (epoch === ocrEpoch.current) setScreenBusy(false);
+    }
+  }
+  function applyCaptureSelection(value?: Crop, preview?: Capture) {
+    const captions = captionMode?.kind === "region";
+    if (captions && !value) return;
+    resetScreenScan();
+    lastVisualFrame.current = "";
+    stateRef.current.crop = value;
+    stateRef.current.imageAttachment = undefined;
+    setCrop(value);
+    setCaptureConfirmed(true);
+    setScreenshot(undefined);
+    setImageAttachment(undefined);
+    setFrame(undefined);
+    if (captions) {
+      setScreenActive(true);
+      setScreenState("等待会议字幕");
+      return;
+    }
+    if (preview) {
+      setScreenActive(false);
+      void run(() => performOCR(false, { kind: "screen", image: preview.image, crop: value }));
+      return;
+    }
+    if (practiceStatus === "active" && stateRef.current.snapshot?.settings.mode === "practice" && !paused && !stopping) {
+      setScreenActive(true);
+      setScreenState("准备连续识别…");
+    }
+    setNotice(value ? "已设置题目选区" : "将识别完整来源");
+  }
+  async function scanNativeCaption({ source, windowHandle }: NativeCaptionSource) {
+    const epoch = ocrEpoch.current;
+    try {
+      const result = await api<NativeCaptionRead>("native-caption", { source, windowHandle });
+      if (epoch !== ocrEpoch.current) return;
+      if (result.status !== "ready" && (source === "windows" || result.status !== "text-unavailable"))
+        throw new Error(captionSourceHint(source, result.status));
+      return collectCaption(result.status === "ready" ? result.text : "", nativeCaptionLabels[source], false);
+    } catch (error) {
+      if (epoch === ocrEpoch.current) throw error;
     }
   }
   useEffect(() => {
@@ -739,17 +1028,21 @@ export function App() {
     async function loop() {
       let delay = 1200;
       try {
-        const status = await performOCR(true);
+        const mode = stateRef.current.captionMode;
+        const status = await (mode?.kind === "native" ? scanNativeCaption(mode) : performOCR(true));
         if (stopped) return;
         emptyScans = status === "empty" ? emptyScans + 1 : 0;
         if (emptyScans >= 3) throw new Error("连续三次未识别到题目，请检查浏览器是否可见并调整选区");
         if ((status === "pending" && !confirming) || status === "empty") delay = 300;
+        else if (mode) delay = mode.kind !== "native" ? 700 : mode.source === "windows" ? 250 : 400;
         confirming = status === "pending";
       } catch (e) {
         if (!stopped) {
           setError(String((e as Error).message));
           setScreenActive(false);
+          setCaptionPreview("");
           setScreenState("识别已停止");
+          if (stateRef.current.captionMode?.kind === "native") void api("native-caption-stop").catch(() => {});
         }
         return;
       }
@@ -784,7 +1077,15 @@ export function App() {
       </div>
     );
   const settings = snapshot.settings;
+  const nativeCaption = captionMode?.kind === "native" ? nativeCaptionLabels[captionMode.source] : undefined;
   const compact = settings.compact;
+  const closeToBackground = settings.closeToTray &&
+    (snapshot.desktop.trayAvailable || snapshot.shortcutRegistered);
+  const closeLabel = closeToBackground ? "关闭窗口并继续后台运行" : "完全退出助手";
+  const quitHint = snapshot.desktop.exitShortcutRegistered
+    ? "完全退出助手（Ctrl+Shift+Q）"
+    : "完全退出助手";
+  const quitAssistant = () => void run(() => api("window", "quit"));
   const modelReady = canAsk(settings);
   const practiceActive = practiceStatus === "active";
   const practiceWorking = practiceActive || screenActive || busy;
@@ -832,7 +1133,8 @@ export function App() {
     setPage("settings");
   };
   const dismissSources = () => {
-    ocrEpoch.current++;
+    if (sourceModal !== "audio") resetScreenScan();
+    if (sourceModal === "caption") void api("native-caption-stop").catch(() => {});
     setSourceModal(null);
   };
   const currentPage = pages.find((item) => item.id === page);
@@ -868,6 +1170,8 @@ export function App() {
         background={settings.overlayBackground}
         textColor={settings.overlayText}
         onManage={() => void run(() => patch({ overlay: false }))}
+        onQuit={quitAssistant}
+        quitHint={quitHint}
       />
     );
 
@@ -907,12 +1211,26 @@ export function App() {
           >
             <Maximize2 size={13} />
           </button>
+          {closeToBackground && (
+            <button
+              type="button"
+              aria-label="完全退出助手"
+              title={quitHint}
+              onClick={quitAssistant}
+            >
+              <Power size={15} aria-hidden="true" />
+            </button>
+          )}
           <button
             className="close"
-            title="退出"
-            onClick={() => void api("window", "close")}
+            type="button"
+            aria-label={closeLabel}
+            title={closeToBackground ? closeLabel : quitHint}
+            onClick={closeToBackground
+              ? () => void run(() => api("window", "close"))
+              : quitAssistant}
           >
-            <X size={16} />
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
       </header>
@@ -1075,6 +1393,13 @@ export function App() {
                           系统音频
                         </button>
                         <button
+                          disabled={paused || stopping}
+                          onClick={() => void run(() => openSources("caption"))}
+                        >
+                          <MessageSquareText size={15} />
+                          会议字幕
+                        </button>
+                        <button
                           className="quick-answer"
                           disabled={
                             paused ||
@@ -1149,50 +1474,57 @@ export function App() {
                           <Monitor size={15} />
                           选择屏幕
                         </button>
+                        {settings.mode === "practice" && (
+                          <button
+                            type="button"
+                            disabled={paused || stopping || screenBusy || busy || openingQuestionImage}
+                            onClick={() => void run(importQuestionImage)}
+                          >
+                            <Upload size={15} aria-hidden="true" />
+                            导入题目图片
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
-                  {source && (
+                  {(source || nativeCaption) && (
                     <div className="capture-control">
                       <b>
                         <Monitor size={13} />
-                        <span title={source.name}>{source.name}</span>
+                        <span title={source?.name}>{nativeCaption ?? (captionMode ? `会议字幕 · ${source?.name}` : source?.name)}</span>
                       </b>
                       <div className="button-row">
-                        <button
-                          disabled={paused || stopping || screenBusy}
-                          onClick={() => void run(() => performOCR())}
-                        >
-                          <ScanLine size={14} />
-                          {screenBusy ? "识别中…" : "手动 OCR"}
-                        </button>
-                        <button
-                          disabled={paused || stopping || screenBusy}
-                          onClick={() =>
-                            void run(async () => {
-                              setFrame(
-                                await api<Capture>("capture", {
-                                  id: source.id,
-                                }),
-                              );
-                            })
-                          }
-                        >
-                          调整选区
-                        </button>
+                        {!captionMode && (
+                          <button
+                            disabled={paused || stopping || screenBusy}
+                            title="重新抓取选区并在本地分析题目"
+                            onClick={() => void run(() => performOCR())}
+                          >
+                            <ScanLine size={14} />
+                            {screenBusy ? "识别中…" : "手动 OCR"}
+                          </button>
+                        )}
+                        {source && (
+                          <button
+                            disabled={paused || stopping || screenBusy}
+                            onClick={() => void run(() => adjustCaptureSelection(source))}
+                          >
+                            {captionMode ? "调整字幕区" : "调整选区"}
+                          </button>
+                        )}
                         <label className="check-label">
                           <input
                             type="checkbox"
                             checked={screenActive}
-                            disabled={paused || stopping}
+                            disabled={paused || stopping || (captionMode?.kind === "region" && !crop)}
                             onChange={(e) => setContinuousRecognition(e.target.checked)}
                           />
-                          连续识别
+                          {captionMode ? "连续收录字幕" : "连续识别"}
                         </label>
                       </div>
                     </div>
                   )}
-                  {source && (
+                  {source && !captionMode && (
                     <label className="check-label auto-vision">
                       <input
                         aria-label="本轮自动回答附上选区截图"
@@ -1214,13 +1546,13 @@ export function App() {
                       </span>
                     </label>
                   )}
-                  {source && (
+                  {((source && !captionMode) || screenshot || imageAttachment) && (
                     <CaptureAttachment
                       screenshot={screenshot}
                       attached={imageAttachment}
                       enabled={imageAvailable}
                       disabled={paused || stopping || screenBusy || busy}
-                      onCapture={() => void run(capturePreview)}
+                      onCapture={source && !captionMode ? () => void run(capturePreview) : undefined}
                       onAttach={() => {
                         if (screenshot) {
                           setImageAttachment(screenshot);
@@ -1251,7 +1583,7 @@ export function App() {
                       placeholder={
                         settings.mode === "interview"
                           ? "输入面试问题，或在上方开启语音转录。"
-                          : "粘贴完整题目和选项，或在上方选择屏幕进行识别。"
+                          : "粘贴题目和选项，也可导入图片或选择屏幕。"
                       }
                       value={question}
                       onChange={(e) =>
@@ -1279,10 +1611,25 @@ export function App() {
                         临时识别（待确认）：{partialSpeech.text}
                       </p>
                     )}
+                    {captionPreview && (
+                      <p className="speech-partial" role="status" aria-label="实时字幕">
+                        {captionPreview}
+                      </p>
+                    )}
                     <div className="input-meta">
                       <span>
                         {question.length.toLocaleString()} / 16,000 字
                       </span>
+                      {settings.mode === "practice" && (
+                        <button
+                          type="button"
+                          disabled={!question.trim() || busy || screenActive || screenBusy || stopping}
+                          title="按题号和选项格式整理到本次识别记录"
+                          onClick={organizePastedQuestions}
+                        >
+                          整理粘贴题目
+                        </button>
+                      )}
                       <button
                         disabled={!question || busy}
                         onClick={() => {
@@ -1378,11 +1725,13 @@ export function App() {
                             <MessageSquareText size={22} />
                           )}
                         </span>
-                        <h3>{busy ? requestState : "暂无回答"}</h3>
+                        <h3>{busy ? requestState : analysis ? "已完成本地分析" : "暂无回答"}</h3>
                         <p>
                           {busy
                             ? "内容将随生成进度显示。"
-                            : "提交问题后，回答会显示在这里。"}
+                            : analysis
+                              ? "核对题干和选项后，可生成回答。"
+                              : "提交问题后，回答会显示在这里。"}
                         </p>
                       </div>
                     )}
@@ -1414,7 +1763,7 @@ export function App() {
                       setCitations([]);
                       setAnswer(q.answer);
                       setRequestState(q.answer ? "本次记录" : "等待本题回答");
-                      setError("");
+                      void run(() => prepare(q.text));
                     }}
                     onCopy={() =>
                       void run(async () => {
@@ -1489,7 +1838,7 @@ export function App() {
                 {transcripts.length > 0 && (
                   <section className="panel transcript-panel">
                     <div className="context-header">
-                      <h2>本地转录 · 已确认分句</h2>
+                      <h2>转录记录</h2>
                       <button onClick={() => setTranscripts([])}>
                         清空转录
                       </button>
@@ -1897,8 +2246,8 @@ export function App() {
                       >
                         启用无图标后台启动
                       </button>
-                      <button onClick={() => void api("window", "quit")}>
-                        退出后台程序
+                      <button type="button" title={quitHint} onClick={quitAssistant}>
+                        完全退出助手
                       </button>
                     </div>
                     <label className="switch-row">
@@ -1929,8 +2278,7 @@ export function App() {
                       <div>
                         <b>关闭窗口时继续后台运行</b>
                         <p>
-                          隐藏界面后，已启动的采集和问答会继续。使用显示快捷键或托盘恢复；Ctrl+Shift+Q
-                          退出。
+                          隐藏界面后，已启动的采集和问答会继续。进入要求保持前台的考试前，请完全退出助手。
                         </p>
                       </div>
                       <input
@@ -2134,28 +2482,40 @@ export function App() {
               <h2>
                 {sourceModal === "audio"
                   ? "选择系统音频来源"
-                  : "选择屏幕或窗口"}
+                  : sourceModal === "caption" ? "选择字幕来源" : "选择屏幕或窗口"}
               </h2>
               <p>
                 {sourceModal === "audio"
-                  ? "采集系统播放声音，麦克风另行选择。此操作不会保存屏幕视频。"
-                  : "浏览器练习建议选择所在屏幕，再框选题干、全部选项与图片，并避开计时器。"}
+                  ? "采集 Windows 播放的声音。在腾讯会议中选择电脑音频，并让会议扬声器与 Windows 默认播放设备一致。"
+                  : sourceModal === "caption"
+                  ? "Windows 实时字幕可在助手内显示。腾讯会议字幕可读取原文或框选画面。"
+                  : "选择显示题目的会议窗口或屏幕。窗口抓取失败时会打开整屏预览。框选题干、全部选项和配图，避开计时器。"}
               </p>
             </div>
             <button title="关闭" onClick={dismissSources}>
               <X size={18} />
             </button>
           </div>
-          {sourceSelecting && <p role="status">正在读取来源画面…</p>}
+          {sourceModal === "caption" && (
+            <div className="source-actions" role="group" aria-label="读取字幕原文">
+              <button disabled={sourceSelecting} onClick={() => void run(() => chooseNativeCaption("tencent"))}>
+                {nativeCaptionLabels.tencent}
+              </button>
+              <button disabled={sourceSelecting} onClick={() => void run(() => chooseNativeCaption("windows"))}>
+                {nativeCaptionLabels.windows}
+              </button>
+            </div>
+          )}
+          {sourceSelecting && <p role="status">正在读取所选来源…</p>}
           {error && (
             <p className="error" role="alert">
-              {error} 请选择屏幕并框选题目区域，或重新选择可用窗口。
+              {error}
             </p>
           )}
           <div className="sources-grid">
             {sources
               .filter(
-                (s) => sourceModal !== "audio" || s.id.startsWith("screen:"),
+                (s) => sourceModal === "ocr" || s.id.startsWith("screen:"),
               )
               .map((s) => (
                 <button
@@ -2177,26 +2537,27 @@ export function App() {
           <p className="muted">选择前请确认画面中没有无关敏感信息。</p>
         </Dialog>
       )}
-      {frame && source && !sourceModal && (
+      {questionImage ? (
         <CropModal
+          key="file"
+          frame={questionImage}
+          analyzeDisabled={paused || stopping || screenBusy || busy}
+          generateDisabled={!modelReady}
+          onClose={() => setQuestionImage(undefined)}
+          onAnalyze={(value) => applyQuestionImage(value, false)}
+          onGenerateAnswer={(value) => applyQuestionImage(value, true)}
+        />
+      ) : frame && source && !sourceModal && (
+        <CropModal
+          key={source.id}
           frame={frame}
           crop={crop}
-          onClose={() => setFrame(undefined)}
-          onApply={(value) => {
-            resetScreenScan();
-            lastVisualFrame.current = "";
-            stateRef.current.crop = value;
-            setCrop(value);
-            setCaptureConfirmed(true);
-            setScreenshot(undefined);
-            setImageAttachment(undefined);
-            setFrame(undefined);
-            if (practiceActive && settings.mode === "practice" && !paused && !stopping) {
-              setScreenActive(true);
-              setScreenState("准备连续识别…");
-            }
-            setNotice(value ? "已设置题目选区" : "将识别完整来源");
-          }}
+          requiresSelection={frame.requiresSelection}
+          captions={captionMode?.kind === "region"}
+          analyzeDisabled={paused || stopping || screenBusy}
+          onClose={dismissCaptureFrame}
+          onApply={captionMode ? undefined : applyCaptureSelection}
+          onAnalyze={(value) => applyCaptureSelection(value, frame)}
         />
       )}
       {editor && (
@@ -2314,15 +2675,29 @@ export function App() {
 function CropModal({
   frame,
   crop,
+  requiresSelection = false,
+  captions = false,
+  analyzeDisabled,
+  generateDisabled,
   onApply,
+  onAnalyze,
+  onGenerateAnswer,
   onClose,
 }: {
   frame: Capture;
   crop?: Crop;
-  onApply: (crop?: Crop) => void;
+  requiresSelection?: boolean;
+  captions?: boolean;
+  analyzeDisabled: boolean;
+  generateDisabled?: boolean;
+  onApply?: (crop?: Crop) => void;
+  onAnalyze: (crop?: Crop) => void;
+  onGenerateAnswer?: (crop?: Crop) => void;
   onClose: () => void;
 }) {
   const [rect, setRect] = useState<Crop | undefined>(crop);
+  const mustSelect = requiresSelection || captions;
+  const selectionTooSmall = !!rect && (rect.width < 5 || rect.height < 5);
   const start = useRef<{ x: number; y: number } | undefined>(undefined);
   const surface = useRef<HTMLDivElement>(null);
   const point = (e: React.PointerEvent) => {
@@ -2339,11 +2714,19 @@ function CropModal({
     };
   };
   return (
-    <Dialog className="crop-modal" label="设置题目区域" onDismiss={onClose}>
+    <Dialog className="crop-modal" label={captions ? "设置字幕区域" : "设置题目区域"} onDismiss={onClose}>
       <div className="modal-heading">
         <div>
-          <h2>框选题目区域</h2>
-          <p>在画面上拖动，尽量包含题干、全部选项和约束。</p>
+          <h2>{captions ? "框选会议字幕" : "框选题目区域"}</h2>
+          <p>{captions
+            ? "框住字幕文字出现的位置，避开会议工具栏。收录期间保持字幕位置不变。"
+            : requiresSelection
+            ? "窗口抓取失败，已切换到整屏预览。请拖动框选题目。"
+            : onGenerateAnswer
+            ? generateDisabled
+              ? "框住题干和选项。连接模型后可直接生成回答。"
+              : "框住题干和选项。生成回答时会向当前模型发送识别出的文字。"
+            : "拖动框住题干、选项和配图，再点「识别并分析」。"}</p>
         </div>
         <button title="关闭" onClick={onClose}>
           <X size={18} />
@@ -2352,6 +2735,7 @@ function CropModal({
       <div
         ref={surface}
         className="crop-surface"
+        style={{ width: `${55 * frame.width / frame.height}vh` }}
         onPointerDown={(e) => {
           start.current = point(e);
           surface.current!.setPointerCapture(e.pointerId);
@@ -2372,7 +2756,7 @@ function CropModal({
           start.current = undefined;
         }}
       >
-        <img src={frame.image} alt="题目截图" draggable={false} />
+        <img src={frame.image} alt={captions ? "字幕所在屏幕的预览" : "题目截图"} draggable={false} />
         {rect && (
           <div
             className="crop-rect"
@@ -2389,18 +2773,36 @@ function CropModal({
         <span className="muted">
           {rect
             ? `${Math.round(rect.width)} × ${Math.round(rect.height)} 像素`
-            : "尚未框选"}
+            : mustSelect ? "等待框选" : "尚未框选 · 将识别完整画面"}
         </span>
         <div className="button-row">
-          <button onClick={() => onApply()}>使用完整画面</button>
+          {onApply && (
+            <>
+              {!mustSelect && <button onClick={() => onApply()}>使用完整画面</button>}
+              <button disabled={!rect || selectionTooSmall} onClick={() => onApply(rect)}>
+                使用选区
+                <Check size={15} />
+              </button>
+            </>
+          )}
           <button
-            className="primary"
-            disabled={!rect || rect.width < 5 || rect.height < 5}
-            onClick={() => onApply(rect)}
+            className={!onGenerateAnswer || generateDisabled ? "primary" : undefined}
+            disabled={analyzeDisabled || selectionTooSmall || (mustSelect && !rect)}
+            onClick={() => onAnalyze(rect)}
           >
-            使用选区
-            <Check size={15} />
+            <ScanLine size={15} aria-hidden="true" />
+            {captions ? "开始收录字幕" : "识别并分析"}
           </button>
+          {onGenerateAnswer && (
+            <button
+              className="primary"
+              disabled={analyzeDisabled || generateDisabled || selectionTooSmall}
+              onClick={() => onGenerateAnswer(rect)}
+            >
+              <Sparkles size={15} aria-hidden="true" />
+              识别并生成回答
+            </button>
+          )}
         </div>
       </footer>
     </Dialog>

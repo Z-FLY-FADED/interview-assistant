@@ -82,6 +82,14 @@ export interface Capture {
   width: number;
   height: number;
 }
+export interface ScreenCaptureFallback {
+  fallback: { source: Source; frame: Capture };
+}
+export type CaptureResult<T> = T | ScreenCaptureFallback;
+export type NativeCaptionApp = "tencent" | "windows";
+export type NativeCaptionRead =
+  | { status: "ready"; windowHandle: string; text: string }
+  | { status: "window-missing" | "multiple-windows" | "text-unavailable" | "cannot-hide" };
 export interface Crop {
   x: number;
   y: number;
